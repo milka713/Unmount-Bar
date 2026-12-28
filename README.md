@@ -30,7 +30,7 @@ macOS 14 Sonoma or newer, on Intel or Apple Silicon. It's one universal app.
 
 ## Installation
 
-1. Grab `WhoLocks-<version>.dmg` from [Releases](https://github.com/milka713/wholocks/releases).
+1. Grab `WhoLocks-<version>.dmg` from [Releases](https://github.com/milka713/WhoLocks/releases).
 2. Open it and drag WhoLocks into Applications. Don't run it straight from the disk image.
 3. Alpha builds only: remove the quarantine flag (see below).
 4. Launch WhoLocks from Applications. You'll find it in the menu bar; there's no Dock icon and no window.

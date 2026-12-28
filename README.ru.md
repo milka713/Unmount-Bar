@@ -30,7 +30,7 @@ macOS 14 Sonoma или новее, Intel или Apple Silicon. Приложен�
 
 ## Установка
 
-1. Скачай `WhoLocks-<версия>.dmg` в разделе [Releases](https://github.com/milka713/wholocks/releases).
+1. Скачай `WhoLocks-<версия>.dmg` в разделе [Releases](https://github.com/milka713/WhoLocks/releases).
 2. Открой его и перетащи WhoLocks в «Программы». Не запускай программу прямо из образа диска.
 3. Только для альфа-версий: сними флаг карантина (см. ниже).
 4. Запусти WhoLocks из «Программ». Она появится в строке меню; значка в Dock и окна у неё нет.
