@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0-alpha
+
+First alpha, tested on disk images.
+
+- Menu bar item with the connected external disks, updated as they come and go.
+- An eject button on each disk: the menu stays open, shows the eject and a check mark, and the disk's row folds away.
+- Each disk's submenu: Eject, and the programs using the disk, refreshed while it is open.
+- Eject All asks first, then ejects the disks one after another.
+- Eject with quick retries; when a disk stays busy, an alert lists who holds it and can quit them (gently, then by force) and eject.
+- APFS disks are ejected down to the physical device.
+- Administrator password asked only to end system processes (Spotlight, Time Machine).
+- English (a Russian translation is ready in the source, not shipped yet).
+- Signed ad hoc, not notarized: remove the quarantine after installing (see README).

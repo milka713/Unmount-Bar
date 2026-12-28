@@ -1,0 +1,413 @@
+import AppKit
+import Testing
+@testable import WhoLocks
+@testable import WhoLocksCore
+
+@MainActor
+@Suite("Status menu", .serialized)
+struct StatusMenuTests {
+    static let instant = StatusMenu.Timing(ejectedHold: .zero, fold: .zero, unfold: .zero)
+
+    func make(_ drives: [Drive] = [], control: FakeControl = FakeControl(), login: FakeLogin = FakeLogin(),
+              scan: @escaping DriveMenu.Scan = { _ in [] },
+              confirm: @escaping @MainActor ([Drive]) -> Bool = { _ in true }) -> (StatusMenu, FakeSource) {
+        let source = FakeSource(drives)
+        let menu = StatusMenu(monitor: source, coordinator: control, loginItem: login, scan: scan, timing: Self.instant,
+                              confirmEjectAll: confirm)
+        return (menu, source)
+    }
+
+    func icon(_ state: MenuBarIcon.State) -> Data? { MenuBarIcon.image(state).tiffRepresentation }
+
+    func rowViews(_ s: StatusMenu) -> [DriveRowView] {
+        s.menu.items.compactMap { ($0 as? RowItem<DriveRowView>)?.row }
+    }
+
+    @Test func emptyMenu() {
+        let (status, _) = make()
+        defer { status.remove() }
+        #expect(status.item.button?.image?.tiffRepresentation == icon(.empty))
+        #expect(status.item.button?.toolTip == "WhoLocks")
+        status.menu.open()
+        #expect(status.menu.titles == ["External Disks", "No external disks connected", "—", "Eject All…", "—",
+                                       "Open at Login", "About WhoLocks", "Quit WhoLocks"])
+        #expect(status.menu.items[0].isSectionHeader)
+        #expect(!status.placeholder.isHidden)
+        #expect(!status.placeholder.isEnabled)
+        #expect(status.ejectAll.isEnabled == false)
+        #expect(status.ejectAll.keyEquivalent == "e")
+        status.ejectEverything() // nothing to eject: no question
+        #expect(status.menu.item(titled: "Quit WhoLocks")?.keyEquivalent == "q")
+        #expect(status.menu.item(titled: "About WhoLocks")?.isEnabled == true)
+        status.menu.close()
+    }
+
+    @Test func drivesAndEjectAll() {
+        let control = FakeControl()
+        let a = makeDrive(id: "disk4", name: "Photos"), b = makeDrive(id: "disk6", name: "Backup")
+        let (status, _) = make([a, b], control: control)
+        defer { status.remove() }
+        #expect(status.item.button?.image?.tiffRepresentation == icon(.connected))
+        status.menu.open()
+        #expect(status.menu.titles.prefix(4) == ["External Disks", "Photos", "Backup", "No external disks connected"])
+        #expect(status.placeholder.isHidden)
+        let rows = rowViews(status)
+        #expect(rows.map(\.title.stringValue) == ["Photos", "Backup"])
+        #expect(rows[0].subtitle.stringValue == Presentation.details(a))
+        #expect(rows[0].icon.image != nil)
+        #expect(rows[0].state == .idle)
+        #expect(status.rows["disk4"]?.submenu === status.driveMenus["disk4"]?.menu)
+        status.menu.click("Eject All…")
+        #expect(control.ejectedAll == [["disk4", "disk6"]])
+    }
+
+    @Test func ejectAllAsksFirst() {
+        let control = FakeControl()
+        final class Answers { var asked: [[String]] = []; var answer = false }
+        let a = Answers()
+        let (status, _) = make([makeDrive(id: "disk4"), makeDrive(id: "disk6", name: "Backup")], control: control,
+                               confirm: { a.asked.append($0.map(\.id)); return a.answer })
+        defer { status.remove() }
+        status.menu.open()
+        status.ejectEverything()
+        #expect(a.asked == [["disk4", "disk6"]])
+        #expect(control.ejectedAll.isEmpty, "cancelled")
+        a.answer = true
+        status.ejectEverything()
+        #expect(control.ejectedAll == [["disk4", "disk6"]])
+    }
+
+    @Test func titlesFollowTheLanguage() {
+        let (status, _) = make([makeDrive()])
+        defer { status.remove() }
+        let saved = Language.current
+        Language.use(defaults: .standard, resources: testResources)
+        // Synchronous on the main actor: no other test sees Russian.
+        Language.current = .russian
+        status.relabel()
+        #expect(status.menu.titles.first == "Внешние диски")
+        #expect(status.ejectAll.title == "Извлечь все…")
+        #expect(status.login.row.title.stringValue == "Открывать при входе")
+        Language.current = .english
+        status.relabel()
+        #expect(status.menu.titles.first == "External Disks")
+        Language.current = saved
+    }
+
+    @Test func ejectButtonInTheRow() {
+        let control = FakeControl()
+        let (status, _) = make([makeDrive()], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        let row = rowViews(status)[0]
+        row.layoutSubtreeIfNeeded()
+        row.click(at: NSPoint(x: 40, y: 20)) // on the name: the submenu's, not an eject
+        #expect(control.ejected.isEmpty)
+        row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
+        #expect(control.ejected == ["disk4"])
+        #expect(row.accessibilityPerformPress())
+        #expect(control.ejected == ["disk4", "disk4"])
+    }
+
+    @Test func ejectingShowsProgress() {
+        let control = FakeControl()
+        control.ejectingIDs = ["disk4"]
+        let (status, _) = make([makeDrive()], control: control)
+        defer { status.remove() }
+        #expect(status.item.button?.image?.tiffRepresentation == icon(.working))
+        status.menu.open()
+        let row = rowViews(status)[0]
+        #expect(row.state == .ejecting)
+        #expect(row.subtitle.stringValue == "Ejecting…")
+        #expect(row.ejectButton.isHidden)
+        // No second eject from the row while one runs.
+        row.layoutSubtreeIfNeeded()
+        row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
+        #expect(control.ejected.isEmpty)
+    }
+
+    @Test func loginSwitch() {
+        let login = FakeLogin()
+        let (status, _) = make(login: login)
+        defer { status.remove() }
+        status.menu.open()
+        #expect(!status.login.row.isOn)
+        status.login.row.click(at: .zero)
+        #expect(login.toggles == 1)
+        #expect(status.login.row.isOn)
+        #expect(status.login.row.accessibilityValue() as? Bool == true)
+        #expect(status.login.row.accessibilityRole() == .checkBox)
+    }
+
+    @Test func ejectedRowShowsCheckAndFolds() async {
+        let control = FakeControl()
+        let drive = makeDrive()
+        let (status, source) = make([drive], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        let row = rowViews(status)[0]
+
+        status.finished(drive, .ejected)
+        #expect(row.state == .ejected)
+        #expect(row.subtitle.stringValue == "Ejected — you can unplug it")
+        #expect(status.departing == ["disk4"])
+        #expect(await until { status.rows.isEmpty })
+        #expect(!status.placeholder.isHidden)
+        #expect(status.ejectAll.isEnabled == false)
+
+        // The monitor still lists it for a moment: no row comes back.
+        status.refresh()
+        #expect(status.rows.isEmpty)
+        // Gone, then plugged in again: a new row.
+        source.drives = []
+        status.refresh()
+        source.drives = [drive]
+        status.refresh()
+        #expect(status.rows["disk4"] != nil)
+        #expect(await until { status.rows["disk4"]?.row.frame.height == DriveRowView.height })
+        #expect(status.rows["disk4"]?.row.alphaValue == 1)
+    }
+
+    @Test func unpluggedRowFolds() async {
+        let (status, source) = make([makeDrive()])
+        defer { status.remove() }
+        status.menu.open()
+        source.drives = []
+        status.refresh()
+        #expect(await until { status.rows.isEmpty })
+        #expect(status.driveMenus.isEmpty)
+        #expect(status.item.button?.image?.tiffRepresentation == icon(.empty))
+    }
+
+    @Test func goneWhileEjectingWaitsForTheResult() async {
+        let control = FakeControl()
+        let drive = makeDrive()
+        let (status, source) = make([drive], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        control.ejectingIDs = ["disk4"]
+        status.refresh()
+        source.drives = []
+        status.refresh()
+        #expect(status.departing == ["disk4"])
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(status.rows["disk4"] != nil, "kept until the eject reports")
+        control.ejectingIDs = []
+        status.finished(drive, .ejected)
+        #expect(status.rows["disk4"]?.row.state == .ejected)
+        #expect(await until { status.rows.isEmpty })
+    }
+
+    @Test func failedEjectKeepsTheRow() async {
+        let control = FakeControl()
+        let drive = makeDrive()
+        let (status, _) = make([drive], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        control.ejectingIDs = ["disk4"]
+        status.refresh()
+        control.ejectingIDs = []
+        status.finished(drive, .failed(message: "x"))
+        status.refresh()
+        #expect(status.rows["disk4"]?.row.state == .idle)
+        #expect(status.departing.isEmpty)
+
+        // Unplugged while ejecting, then cancelled: folds without a check mark.
+        let (other, source) = make([drive], control: control)
+        defer { other.remove() }
+        other.menu.open()
+        control.ejectingIDs = ["disk4"]
+        other.refresh()
+        source.drives = []
+        other.refresh()
+        control.ejectingIDs = []
+        other.finished(drive, .cancelled)
+        #expect(await until { other.rows.isEmpty })
+    }
+
+    @Test func closedMenuChangesWithoutAnimation() {
+        let drive = makeDrive()
+        let (status, source) = make([drive])
+        defer { status.remove() }
+        // Ejected while closed: gone when it next opens, whatever the monitor says.
+        status.finished(drive, .ejected)
+        status.menu.open()
+        #expect(status.rows.isEmpty)
+        status.menu.close()
+        source.drives = []
+        status.refresh()
+        source.drives = [drive]
+        status.refresh()
+        #expect(status.rows["disk4"]?.row.frame.height == DriveRowView.height)
+        source.drives = []
+        status.refresh()
+        #expect(status.rows.isEmpty)
+        #expect(status.menu.titles[1] == "No external disks connected")
+        // A finished eject for a drive with no row changes nothing.
+        status.finished(drive, .failed(message: nil))
+        #expect(status.rows.isEmpty)
+    }
+
+    @Test func closingOrOpeningDropsDepartingRows() {
+        let control = FakeControl()
+        let drive = makeDrive()
+        let (status, source) = make([drive], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        control.ejectingIDs = ["disk4"]
+        status.refresh()
+        source.drives = []
+        status.refresh()
+        #expect(status.departing == ["disk4"])
+        status.menu.close()
+        #expect(status.rows["disk4"] != nil, "still ejecting")
+        control.ejectingIDs = []
+        status.menu.open()
+        #expect(status.rows.isEmpty)
+        #expect(status.departing.isEmpty)
+        status.close()
+    }
+
+    @Test func rowFollowsTheDrive() {
+        let control = FakeControl()
+        let (status, source) = make([makeDrive()], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        let row = status.rows["disk4"]
+        source.drives = [makeDrive(name: "Renamed")]
+        status.refresh()
+        #expect(status.rows["disk4"] === row, "the same row, updated")
+        #expect(row?.row.title.stringValue == "Renamed")
+        #expect(status.driveMenus["disk4"]?.drive.displayName == "Renamed")
+        #expect(row?.submenu === status.driveMenus["disk4"]?.menu)
+    }
+}
+
+@MainActor
+@Suite("Menu rows")
+struct MenuRowTests {
+    @Test func driveRowStates() {
+        let row = DriveRowView(drive: makeDrive(kind: .network))
+        #expect(row.frame.height == DriveRowView.height)
+        #expect(row.accessibilityLabel() == "Photos")
+        #expect(row.accessibilityRole() == .menuItem)
+        #expect(row.isAccessibilityElement())
+        row.update(drive: row.drive, ejecting: true)
+        #expect(row.spinner.isHidden == false)
+        row.showEjected()
+        #expect(row.subtitle.stringValue == "Disconnected")
+        #expect(row.ejectButton.contentTintColor == .systemGreen)
+        row.update(drive: row.drive, ejecting: false)
+        #expect(row.state == .ejected, "the end is final")
+        row.showEjected()
+        #expect(row.state == .ejected)
+    }
+
+    @Test func rowsResizeInTheirMenu() async {
+        let menu = NSMenu()
+        let item = RowItem(ActionRowView("Go", symbol: "eject.fill") {}, title: "Go")
+        menu.addItem(item)
+        await item.row.animate(height: 10, alpha: 0.5, duration: .milliseconds(50))
+        #expect(item.row.frame.height == 10)
+        #expect(abs(item.row.alphaValue - 0.5) < 0.01)
+        item.row.setHeight(10) // unchanged
+        #expect(item.row.hitTest(NSPoint(x: 5, y: 5)) === item.row)
+        #expect(item.row.hitTest(NSPoint(x: 5, y: 50)) == nil)
+    }
+
+    @Test func actionRow() {
+        var runs = 0
+        let row = ActionRowView("Eject “Photos”", symbol: "eject.fill") { runs += 1 }
+        #expect(row.title.stringValue == "Eject “Photos”")
+        #expect(row.icon.image != nil)
+        row.click(at: .zero)
+        #expect(runs == 1)
+        #expect(row.accessibilityPerformPress())
+        #expect(runs == 2)
+        row.isEnabled = false
+        #expect(!row.accessibilityPerformPress())
+        #expect(runs == 2)
+        #expect(row.textColor == .disabledControlTextColor)
+        #expect(row.secondaryTextColor == .secondaryLabelColor)
+        #expect(!row.isHighlighted)
+    }
+}
+
+@MainActor
+@Suite("Drive menu", .serialized)
+struct DriveMenuTests {
+    @Test func beforeTheFirstScan() {
+        let control = FakeControl()
+        let menu = DriveMenu(drive: makeDrive(), coordinator: control, scan: { _ in [] })
+        menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
+        #expect(menu.menu.titles == ["Eject “Photos”", "—", "In Use By", "Checking…", "—", "Show in Finder"])
+        #expect(menu.menu.item(titled: "Checking…")?.isEnabled == false)
+        let eject = menu.menu.items.first as? RowItem<ActionRowView>
+        eject?.row.click(at: .zero) // the menu stays open
+        #expect(control.ejected == ["disk4"])
+    }
+
+    @Test func networkDriveIsDisconnected() {
+        let menu = DriveMenu(drive: makeDrive(kind: .network), coordinator: FakeControl(), scan: { _ in [] })
+        menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
+        #expect(menu.menu.titles.first == "Disconnect “Photos”")
+    }
+
+    @Test func severalVolumes() {
+        let menu = DriveMenu(drive: makeDrive(volumes: 2), coordinator: FakeControl(), scan: { _ in [] })
+        menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
+        #expect(menu.menu.titles == ["Eject “Photos, Photos 2”", "—", "Volumes", "Photos", "Photos 2", "—", "In Use By", "Checking…"])
+        #expect(menu.menu.item(titled: "Photos 2")?.subtitleText == Presentation.capacity(total: 2_000_000_000_000, available: 1_000_000_000_000))
+    }
+
+    @Test func liveScanWhileOpen() async {
+        let control = FakeControl()
+        let pids = unusedPIDs(2)
+        let script = ScanScript([[], [makeBlocker(pids[0], "vlc", writing: true), makeBlocker(pids[1], "Finder")]])
+        let menu = DriveMenu(drive: makeDrive(), coordinator: control, scan: { script.next($0, nil) },
+                             interval: .milliseconds(20))
+        menu.menu.open()
+        #expect(menu.isOpen)
+        #expect(await until { menu.blockers == [] })
+        #expect(menu.menu.item(titled: "Nothing is using the disk")?.isEnabled == false)
+        #expect(await until { menu.blockers?.count == 2 })
+        #expect(script.calls.first?.paths == ["/Volumes/Photos"])
+
+        let vlc = menu.menu.item(titled: "vlc")
+        #expect(vlc?.isEnabled == true)
+        #expect(vlc?.toolTip == "Click to quit")
+        #expect(vlc?.subtitleText.contains("a.mov") == true)
+        let finder = menu.menu.items.first { $0.title == Presentation.look(makeBlocker(pids[1], "Finder"), on: nil).title }
+        #expect(finder?.isEnabled == false)
+        #expect(finder?.toolTip == nil)
+        menu.menu.click("vlc")
+        #expect(control.quits.map(\.0) == [pids[0]])
+
+        // While ejecting, nothing can be clicked.
+        menu.update(drive: menu.drive, ejecting: true)
+        #expect(menu.menu.titles.first == "Ejecting…")
+        #expect(menu.menu.item(titled: "vlc")?.isEnabled == false)
+
+        menu.menu.close()
+        #expect(!menu.isOpen)
+        let calls = script.calls.count
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(script.calls.count == calls, "no scans while closed")
+    }
+
+    @Test func updateWhileClosedAndClose() async {
+        let script = ScanScript([[]])
+        let menu = DriveMenu(drive: makeDrive(), coordinator: FakeControl(), scan: { script.next($0, nil) },
+                             interval: .milliseconds(20))
+        menu.update(drive: makeDrive(name: "Renamed"), ejecting: false)
+        #expect(menu.drive.displayName == "Renamed")
+        #expect(menu.menu.items.isEmpty, "built only when opened")
+        menu.update(drive: menu.drive, ejecting: false) // no change
+        menu.menu.open()
+        #expect(await until { menu.blockers != nil })
+        menu.close()
+        let calls = script.calls.count
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(script.calls.count == calls)
+    }
+}

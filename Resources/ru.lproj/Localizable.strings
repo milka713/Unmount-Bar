@@ -1,0 +1,81 @@
+/* WhoLocks — русская локализация. Ключи — английские строки из кода. */
+
+/* Menu */
+"External Disks" = "Внешние диски";
+"No external disks connected" = "Внешние диски не подключены";
+"Eject All" = "Извлечь все";
+"Open at Login" = "Открывать при входе";
+"About WhoLocks" = "О программе WhoLocks";
+"Quit WhoLocks" = "Завершить WhoLocks";
+"Ejecting…" = "Извлечение…";
+"Eject “%@”" = "Извлечь «%@»";
+"Disconnect “%@”" = "Отключить «%@»";
+"Volumes" = "Разделы";
+"In Use By" = "Диск используют";
+"Checking…" = "Проверка…";
+"Nothing is using the disk" = "Диск ничем не занят";
+"Click to quit" = "Нажмите, чтобы завершить";
+"Show in Finder" = "Показать в Finder";
+"%@ free of %@" = "свободно %1$@ из %2$@";
+
+/* Drive kinds */
+"SD Card" = "SD-карта";
+"Disk Image" = "Образ диска";
+"Network" = "Сеть";
+"External" = "Внешний";
+
+/* Processes */
+"Spotlight (search indexing)" = "Spotlight (индексация для поиска)";
+"Time Machine" = "Time Machine";
+"Photos (library analysis)" = "Фото (анализ медиатеки)";
+"Quick Look (previews)" = "Быстрый просмотр (миниатюры)";
+"Terminal" = "Терминал";
+"Indexing the disk for search. It starts again by itself." = "Индексирует диск для поиска. Сам запустится снова.";
+"Backing up. The backup will be stopped." = "Делает резервную копию. Копирование будет остановлено.";
+"Working with a photo library on the disk." = "Работает с медиатекой фото на этом диске.";
+"Making previews of files on the disk." = "Создаёт миниатюры файлов на диске.";
+"macOS background service. It starts again by itself." = "Фоновая служба macOS. Сама запустится снова.";
+"A Terminal window is open in a folder on the disk." = "Окно Терминала открыто в папке на этом диске.";
+"Part of macOS. It cannot be ended." = "Часть macOS, её нельзя завершить.";
+"Writing to “%@”" = "Записывает «%@»";
+"Has “%@” open" = "Открыт файл «%@»";
+"Working in a folder on the disk" = "Работает в папке на этом диске";
+"System process" = "Системный процесс";
+"Using files on the disk" = "Использует файлы на диске";
+
+/* Alerts */
+"“%@” can’t be ejected" = "Не удаётся извлечь «%@»";
+"These programs are using the disk. WhoLocks can quit them and then eject the disk. Programs with unsaved changes will offer to save them." = "Эти программы используют диск. WhoLocks может закрыть их и извлечь диск. Программы с несохранёнными изменениями предложат их сохранить.";
+"Quit Programs and Eject" = "Закрыть программы и извлечь";
+"Cancel" = "Отменить";
+"Some programs did not quit. You can force them to quit, but anything they haven’t saved will be lost." = "Некоторые программы не закрылись. Их можно завершить принудительно, но всё несохранённое в них пропадёт.";
+"Force Quit and Eject" = "Завершить принудительно и извлечь";
+"Eject Anyway" = "Всё равно извлечь";
+"macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Ejecting anyway may lose data that hasn’t been written yet." = "macOS не сообщила, какая программа использует диск. Возможно, это системная служба, которая скоро закончит работу: попробуйте ещё раз. При извлечении «всё равно» могут пропасть ещё не записанные данные.";
+"Try Again" = "Повторить";
+"Ending system services needs an administrator password." = "Чтобы завершить системные службы, понадобится пароль администратора.";
+"Eject “%@” anyway?" = "Всё равно извлечь «%@»?";
+"Programs still have files open on this disk. Anything they haven’t saved will be lost, and files being written may be damaged." = "Программы ещё держат открытыми файлы на этом диске. Всё несохранённое пропадёт, а файлы, которые сейчас записываются, могут повредиться.";
+"Quit “%@”?" = "Завершить «%@»?";
+"It is a system process: macOS will ask for an administrator password." = "Это системный процесс: macOS запросит пароль администратора.";
+"If it has unsaved changes, it will offer to save them." = "Если есть несохранённые изменения, программа предложит их сохранить.";
+"Quit" = "Завершить";
+"“%@” couldn’t be ejected" = "Не удалось извлечь «%@»";
+"macOS reported an error. Try again in a moment." = "macOS сообщила об ошибке. Попробуйте ещё раз чуть позже.";
+"OK" = "ОК";
+
+/* Notifications */
+"“%@” can be unplugged" = "«%@» можно отключить";
+"“%@” disconnected" = "«%@» отключён";
+"The disk has been ejected safely." = "Диск безопасно извлечён.";
+
+/* A drive's row, while the menu stays open after an eject. */
+"Eject" = "Извлечь";
+"Ejected" = "Извлечено";
+"Disconnected" = "Отключено";
+"Ejected — you can unplug it" = "Извлечено — можно отключать";
+
+/* Eject All asks first. */
+"Eject All…" = "Извлечь все…";
+"Eject all disks?" = "Извлечь все диски?";
+"These disks will be ejected one after another: %@." = "Диски будут извлечены по очереди: %@.";

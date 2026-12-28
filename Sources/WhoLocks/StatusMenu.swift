@@ -1,0 +1,465 @@
+import AppKit
+import ServiceManagement
+import WhoLocksCore
+
+/// The menu bar item and its menu. A real NSMenu, as the system's own items
+/// use: macOS highlights the icon and places the menu under it, keeps the
+/// menu bar shown over a full-screen app while the menu is open, closes the
+/// menu when the user swipes to another space, and handles the keyboard.
+/// WhoLocks is an agent app (LSUIElement), so its menu opens over full-screen
+/// apps too.
+///
+/// Each drive is a row with an eject button; ejecting keeps the menu open
+/// and shows in the row, which then folds away. Each row has a submenu: the
+/// processes using the drive, rescanned every two seconds while it is open
+/// and never otherwise.
+@MainActor
+final class StatusMenu: NSObject, NSMenuDelegate {
+    /// How long the eject's end shows, and how the rows move.
+    struct Timing {
+        var ejectedHold: Duration = .milliseconds(900)
+        var fold: Duration = .milliseconds(220)
+        var unfold: Duration = .milliseconds(180)
+    }
+
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let menu = NSMenu()
+    private let monitor: any DriveSource
+    private let coordinator: any EjectControl
+    private let loginItem: any LoginItemControl
+    private let scan: DriveMenu.Scan
+    private let timing: Timing
+
+    /// Submenus by drive id, kept while the drive's row is.
+    private(set) var driveMenus: [String: DriveMenu] = [:]
+    /// The drives' rows, in the menu's order.
+    private(set) var rows: [String: RowItem<DriveRowView>] = [:]
+    /// Rows on their way out: the check mark showing, or folding.
+    private(set) var departing: Set<String> = []
+    /// Ejected drives the volume monitor may still list for a moment: not
+    /// shown again.
+    private var ejected: Set<String> = []
+    private(set) var isOpen = false
+
+    private let header = NSMenuItem.sectionHeader(title: "")
+    let placeholder = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private(set) var ejectAll: ActionItem!
+    let login = RowItem(SwitchRowView(""), title: "")
+    private var about: ActionItem!
+    private var quit: ActionItem!
+    /// Asks before ejecting every drive.
+    private let confirmEjectAll: @MainActor ([Drive]) -> Bool
+
+    init(monitor: any DriveSource, coordinator: any EjectControl, loginItem: any LoginItemControl = LoginItem(),
+         scan: @escaping DriveMenu.Scan = DriveMenu.liveScan, timing: Timing = Timing(),
+         confirmEjectAll: @escaping @MainActor ([Drive]) -> Bool = BlockedAlert.confirmEjectAll) {
+        self.monitor = monitor
+        self.coordinator = coordinator
+        self.loginItem = loginItem
+        self.scan = scan
+        self.timing = timing
+        self.confirmEjectAll = confirmEjectAll
+        super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item.menu = menu
+        item.button?.toolTip = "WhoLocks"
+        item.behavior = []
+
+        placeholder.isEnabled = false
+        ejectAll = ActionItem("", key: "e") { [weak self] in self?.ejectEverything() }
+        ejectAll.image = NSImage(systemSymbolName: "eject", accessibilityDescription: nil)
+        login.row.onToggle = { [loginItem, weak self] _ in
+            loginItem.toggle()
+            self?.login.row.isOn = loginItem.isEnabled
+        }
+        about = ActionItem("") {
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
+        quit = ActionItem("", key: "q") { NSApp.terminate(nil) }
+        menu.items = [header, placeholder, .separator(), ejectAll, .separator(), login, about, quit]
+        relabel()
+        sync(animated: false)
+    }
+
+    /// The fixed items' titles, in the chosen language.
+    func relabel() {
+        header.title = String(localized: "External Disks", bundle: .app)
+        placeholder.title = String(localized: "No external disks connected", bundle: .app)
+        ejectAll.title = String(localized: "Eject All…", bundle: .app)
+        login.title = String(localized: "Open at Login", bundle: .app)
+        login.row.title.stringValue = login.title
+        login.row.setAccessibilityLabel(login.title)
+        about.title = String(localized: "About WhoLocks", bundle: .app)
+        quit.title = String(localized: "Quit WhoLocks", bundle: .app)
+    }
+
+    /// Every drive, after the user agrees, one after another.
+    func ejectEverything() {
+        let drives = monitor.drives.filter { !departing.contains($0.id) && !ejected.contains($0.id) }
+        guard !drives.isEmpty else { return }
+        close()
+        guard confirmEjectAll(drives) else { return }
+        coordinator.ejectAll(drives)
+    }
+
+    /// Takes the item out of the menu bar.
+    func remove() {
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    /// Closes the menu, for an alert to take over.
+    func close() {
+        menu.cancelTracking()
+    }
+
+    /// The drives or an eject's progress changed.
+    func refresh() {
+        sync(animated: isOpen)
+    }
+
+    /// An eject finished: an ejected drive's row shows the check mark, then
+    /// folds away.
+    func finished(_ drive: Drive, _ outcome: FlowOutcome) {
+        if outcome == .ejected { ejected.insert(drive.id) }
+        guard let row = rows[drive.id] else { return }
+        if outcome == .ejected, !isOpen {
+            removeRow(drive.id)
+            return
+        }
+        if outcome == .ejected, isOpen {
+            departing.insert(drive.id)
+            row.row.showEjected()
+            Task {
+                try? await Task.sleep(for: timing.ejectedHold)
+                await fold(drive.id)
+            }
+        } else if departing.contains(drive.id) {
+            // Unplugged while it was ejecting, or menu closed: no check mark.
+            Task { await fold(drive.id) }
+        }
+    }
+
+    private func updateIcon() {
+        let state: MenuBarIcon.State = coordinator.isBusy ? .working : monitor.drives.isEmpty ? .empty : .connected
+        item.button?.image = MenuBarIcon.image(state)
+    }
+
+    /// Puts the menu in step with the drives: new rows unfold, rows of
+    /// drives gone fold away (or simply go while the menu is closed).
+    private func sync(animated: Bool) {
+        updateIcon()
+        let drives = monitor.drives
+        let ids = Set(drives.map(\.id))
+        ejected.formIntersection(ids)
+
+        for drive in drives where !departing.contains(drive.id) {
+            if rows[drive.id] != nil, ejected.contains(drive.id), !animated {
+                removeRow(drive.id)
+            } else if let row = rows[drive.id] {
+                row.row.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
+                driveMenus[drive.id]?.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
+            } else if !ejected.contains(drive.id) {
+                add(drive, animated: animated)
+            }
+        }
+        for id in rows.keys where !ids.contains(id) && !departing.contains(id) {
+            if !animated {
+                removeRow(id)
+            } else if coordinator.isEjecting(id) {
+                // Gone before the eject reported: the check mark comes with
+                // its result.
+                departing.insert(id)
+            } else {
+                departing.insert(id)
+                Task { await fold(id) }
+            }
+        }
+        ejectAll.isEnabled = drives.contains { !departing.contains($0.id) && !ejected.contains($0.id) }
+        placeholder.isHidden = !rows.isEmpty
+        login.row.isOn = loginItem.isEnabled
+    }
+
+    private func add(_ drive: Drive, animated: Bool) {
+        let view = DriveRowView(drive: drive)
+        view.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
+        let row = RowItem(view, title: drive.displayName)
+        let sub = DriveMenu(drive: drive, coordinator: coordinator, scan: scan)
+        driveMenus[drive.id] = sub
+        row.submenu = sub.menu
+        view.onEject = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.coordinator.eject(view.drive)
+        }
+        // After the last row, in the monitor's order.
+        let last = menu.items.lastIndex { $0 is RowItem<DriveRowView> } ?? menu.index(of: header)
+        rows[drive.id] = row
+        if animated {
+            view.setFrameSize(NSSize(width: view.frame.width, height: 0))
+            view.alphaValue = 0
+        }
+        menu.insertItem(row, at: last + 1)
+        placeholder.isHidden = true
+        if animated {
+            Task { await view.animate(height: DriveRowView.height, alpha: 1, duration: timing.unfold) }
+        }
+    }
+
+    /// Folds the row away and takes it out of the menu.
+    private func fold(_ id: String) async {
+        guard let row = rows[id] else { return }
+        departing.insert(id)
+        if isOpen { await row.row.animate(height: 0, alpha: 0, duration: timing.fold) }
+        removeRow(id)
+        // A drive that came back meanwhile gets its row again.
+        sync(animated: isOpen)
+    }
+
+    private func removeRow(_ id: String) {
+        guard let row = rows.removeValue(forKey: id) else { return }
+        departing.remove(id)
+        driveMenus.removeValue(forKey: id)?.close()
+        row.submenu = nil
+        if menu.index(of: row) >= 0 { menu.removeItem(row) }
+        placeholder.isHidden = !rows.isEmpty
+    }
+
+    // MARK: NSMenuDelegate
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        // Opening: rows on their way out have gone.
+        for id in departing { removeRow(id) }
+        relabel()
+        sync(animated: false)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+        for id in departing where !coordinator.isEjecting(id) { removeRow(id) }
+        sync(animated: false)
+    }
+
+    static func signature(_ i: NSMenuItem) -> String {
+        "\(i.isSeparatorItem)|\(i.title)|\(i.subtitleText)|\(i.isEnabled)|\(i.state.rawValue)|\(i.isSectionHeader)"
+    }
+}
+
+/// A drive's submenu.
+@MainActor
+final class DriveMenu: NSObject, NSMenuDelegate {
+    /// Finds the processes using these mount points, off the main thread.
+    typealias Scan = @Sendable ([String]) async -> [Blocker]
+    static let liveScan: Scan = { await BlockerScanner.scanInBackground(mountPaths: $0) }
+
+    let menu = NSMenu()
+    private(set) var drive: Drive
+    private let coordinator: any EjectControl
+    private let scan: Scan
+    private let interval: Duration
+    private var ejecting = false
+    /// The last scan, nil before the first one finishes.
+    private(set) var blockers: [Blocker]?
+    private var scanning: Task<Void, Never>?
+    private(set) var isOpen = false
+
+    init(drive: Drive, coordinator: any EjectControl, scan: @escaping Scan = DriveMenu.liveScan,
+         interval: Duration = .seconds(2)) {
+        self.drive = drive
+        self.coordinator = coordinator
+        self.scan = scan
+        self.interval = interval
+        super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
+    }
+
+    func update(drive: Drive, ejecting: Bool) {
+        guard drive != self.drive || ejecting != self.ejecting else { return }
+        self.drive = drive
+        self.ejecting = ejecting
+        if isOpen { rebuild() }
+    }
+
+    func close() {
+        scanning?.cancel()
+        menu.cancelTracking()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { rebuild() }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isOpen = true
+        scanning?.cancel()
+        scanning = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let found = await self.scan(self.drive.volumes.map(\.mountPath))
+                guard !Task.isCancelled else { return }
+                if found != self.blockers {
+                    self.blockers = found
+                    self.rebuild()
+                }
+                try? await Task.sleep(for: self.interval)
+            }
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+        scanning?.cancel()
+        scanning = nil
+    }
+
+    private func rebuild() {
+        var items: [NSMenuItem] = []
+        let network = drive.kind == .network
+        if ejecting {
+            let busy = NSMenuItem(title: String(localized: "Ejecting…", bundle: .app), action: nil, keyEquivalent: "")
+            busy.isEnabled = false
+            items.append(busy)
+        } else {
+            let title = network ? String(localized: "Disconnect “\(drive.displayName)”", bundle: .app)
+                                : String(localized: "Eject “\(drive.displayName)”", bundle: .app)
+            // Acts without closing the menu: the drive's row shows the eject.
+            let eject = RowItem(ActionRowView(title, symbol: "eject.fill") { [weak self] in
+                guard let self else { return }
+                self.coordinator.eject(self.drive)
+            }, title: title)
+            items.append(eject)
+        }
+
+        if drive.volumes.count > 1 {
+            items.append(.separator())
+            items.append(.sectionHeader(title: String(localized: "Volumes", bundle: .app)))
+            for v in drive.volumes {
+                let row = ActionItem(v.name) { NSWorkspace.shared.open(URL(fileURLWithPath: v.mountPath)) }
+                row.setSubtitle(Presentation.capacity(total: v.totalBytes, available: v.availableBytes))
+                row.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
+                items.append(row)
+            }
+        }
+
+        items.append(.separator())
+        items.append(.sectionHeader(title: String(localized: "In Use By", bundle: .app)))
+        switch blockers {
+        case nil:
+            let checking = NSMenuItem(title: String(localized: "Checking…", bundle: .app), action: nil, keyEquivalent: "")
+            checking.isEnabled = false
+            items.append(checking)
+        case let list? where list.isEmpty:
+            let free = NSMenuItem(title: String(localized: "Nothing is using the disk", bundle: .app), action: nil, keyEquivalent: "")
+            free.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
+            free.isEnabled = false
+            items.append(free)
+        case let list?:
+            for b in list {
+                let look = Presentation.look(b, on: drive)
+                let row = ActionItem(look.title) { [weak self] in
+                    guard let self else { return }
+                    self.coordinator.quit(b, title: look.title)
+                }
+                row.image = look.image
+                row.setSubtitle(look.subtitle)
+                row.isEnabled = look.canEnd && !ejecting
+                row.toolTip = look.canEnd ? String(localized: "Click to quit", bundle: .app) : nil
+                items.append(row)
+            }
+        }
+
+        if drive.volumes.count == 1, let v = drive.volumes.first {
+            items.append(.separator())
+            items.append(ActionItem(String(localized: "Show in Finder", bundle: .app)) {
+                NSWorkspace.shared.open(URL(fileURLWithPath: v.mountPath))
+            })
+        }
+
+        if items.map(StatusMenu.signature) != menu.items.map(StatusMenu.signature) {
+            menu.items = items
+        }
+    }
+}
+
+/// A menu item that runs a closure.
+@MainActor
+final class ActionItem: NSMenuItem {
+    private let run: @MainActor () -> Void
+
+    init(_ title: String, key: String = "", action: @escaping @MainActor () -> Void) {
+        run = action
+        super.init(title: title, action: #selector(fire), keyEquivalent: key)
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire() { run() }
+}
+
+extension NSMenuItem {
+    /// The grey second line under the title (macOS 14.4 and later; on
+    /// earlier versions the title carries it).
+    func setSubtitle(_ text: String) {
+        if #available(macOS 14.4, *) {
+            subtitle = text.isEmpty ? nil : text
+        } else if !text.isEmpty {
+            let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            s.append(NSAttributedString(string: "\n" + text, attributes: [
+                .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+            attributedTitle = s
+        }
+        representedObject = text
+    }
+
+    var subtitleText: String { representedObject as? String ?? "" }
+}
+
+/// Where the drives come from: the volume monitor.
+@MainActor
+protocol DriveSource: AnyObject {
+    var drives: [Drive] { get }
+}
+
+extension VolumeMonitor: DriveSource {}
+
+/// Ejects and quits started from the menu: the eject coordinator.
+@MainActor
+protocol EjectControl: AnyObject {
+    var isBusy: Bool { get }
+    func isEjecting(_ id: String) -> Bool
+    func eject(_ drive: Drive)
+    /// Ejects these drives one after another.
+    func ejectAll(_ drives: [Drive])
+    func quit(_ blocker: Blocker, title: String)
+}
+
+@MainActor
+protocol LoginItemControl {
+    var isEnabled: Bool { get }
+    func toggle()
+}
+
+/// Open at Login, through the system's Login Items.
+@MainActor
+struct LoginItem: LoginItemControl {
+    var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    func toggle() {
+        do {
+            if isEnabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+}
