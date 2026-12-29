@@ -129,9 +129,9 @@ DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
 Сейчас релизы собираются на Mac и загружаются вручную:
 
 ```sh
-WL_VERSION=0.2.1-alpha scripts/build-app.sh
+WL_VERSION=0.2.2-alpha scripts/build-app.sh
 DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
-gh release create v0.2.1-alpha build/release/* --prerelease --title "Unmount Bar 0.2.1-alpha" --notes-file CHANGELOG.md
+gh release create v0.2.2-alpha build/release/* --prerelease --title "Unmount Bar 0.2.2-alpha" --notes-file CHANGELOG.md
 ```
 
 Если задан `WL_SIGN_IDENTITY` (сертификат Developer ID Application), программа подписывается с hardened runtime. Если заданы `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID` (ключ App Store Connect API), образ диска также нотаризуется, и к нему прикрепляется результат проверки.

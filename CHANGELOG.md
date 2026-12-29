@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.2-alpha (unreleased)
+## 0.2.2-alpha
 
 - Eject now ejects every local disk, as Finder and `diskutil eject` do. Before, disks whose medium macOS reports as not ejectable (most external SSDs and hard disks) were only unmounted: they stayed in Disk Utility, and could be mounted from there.
 - A disk still there a few seconds after an eject shows in the list again, as it is. Before, it stayed hidden until it was unplugged, even when mounted again from Disk Utility.
