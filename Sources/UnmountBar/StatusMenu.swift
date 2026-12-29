@@ -46,14 +46,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private(set) var ejectAll: ActionItem!
     let login = RowItem(SwitchRowView(""), title: "")
     private var about: ActionItem!
+    /// Check for Updates, or the update found earlier.
+    private(set) var updateItem: ActionItem?
+    private let updates: (any UpdateControl)?
     private var quit: ActionItem!
     /// Asks before ejecting every drive.
     private let confirmEjectAll: @MainActor ([Drive]) -> Bool
 
     init(monitor: any DriveSource, coordinator: any EjectControl, loginItem: any LoginItemControl = LoginItem(),
          scan: @escaping DriveMenu.Scan = DriveMenu.liveScan, timing: Timing = Timing(),
-         confirmEjectAll: @escaping @MainActor ([Drive]) -> Bool = BlockedAlert.confirmEjectAll) {
+         confirmEjectAll: @escaping @MainActor ([Drive]) -> Bool = BlockedAlert.confirmEjectAll,
+         updates: (any UpdateControl)? = nil) {
         self.monitor = monitor
+        self.updates = updates
         self.coordinator = coordinator
         self.loginItem = loginItem
         self.scan = scan
@@ -78,7 +83,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             NSApp.orderFrontStandardAboutPanel(nil)
         }
         quit = ActionItem("", key: "q") { NSApp.terminate(nil) }
-        menu.items = [header, placeholder, .separator(), ejectAll, .separator(), login, about, quit]
+        var fixed: [NSMenuItem] = [header, placeholder, .separator(), ejectAll, .separator(), login]
+        if let updates {
+            let item = ActionItem("") { updates.menuClicked() }
+            updateItem = item
+            fixed.append(item)
+        }
+        menu.items = fixed + [about, quit]
         relabel()
         sync(animated: false)
     }
@@ -93,6 +104,22 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         login.row.setAccessibilityLabel(login.title)
         about.title = String(localized: "About Unmount Bar", bundle: .app)
         quit.title = String(localized: "Quit Unmount Bar", bundle: .app)
+        if let updateItem, let updates {
+            switch updates.menuItem {
+            case .check:
+                updateItem.title = String(localized: "Check for Updates…", bundle: .app)
+                updateItem.image = nil
+            case .checking:
+                updateItem.title = String(localized: "Checking for Updates…", bundle: .app)
+                updateItem.image = nil
+            case .update(let version):
+                updateItem.title = String(localized: "Update to \(version)…", bundle: .app)
+                updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+            case .updating(let version):
+                updateItem.title = String(localized: "Updating to \(version)…", bundle: .app)
+                updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+            }
+        }
     }
 
     /// Every drive, after the user agrees, one after another.
@@ -225,7 +252,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func removeRow(_ id: String) {
         guard let row = rows.removeValue(forKey: id) else { return }
         departing.remove(id)
-        driveMenus.removeValue(forKey: id)?.close()
+        // Only its scanning stops: cancelling a submenu's tracking would
+        // end all of the menu's, closing the open menu with it.
+        driveMenus.removeValue(forKey: id)?.stop()
         row.submenu = nil
         if menu.index(of: row) >= 0 { menu.removeItem(row) }
         placeholder.isHidden = !rows.isEmpty
@@ -252,6 +281,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         "\(i.isSeparatorItem)|\(i.title)|\(i.subtitleText)|\(i.isEnabled)|\(i.state.rawValue)|\(i.isSectionHeader)"
     }
 }
+
+/// The updates, as the menu sees them.
+@MainActor
+protocol UpdateControl: AnyObject {
+    var menuItem: UpdateMenuItem { get }
+    func menuClicked()
+}
+
+extension Updater: UpdateControl {}
 
 /// A drive's submenu.
 @MainActor
@@ -290,8 +328,18 @@ final class DriveMenu: NSObject, NSMenuDelegate {
     }
 
     func close() {
-        scanning?.cancel()
+        stop()
+        trackingCancels += 1
         menu.cancelTracking()
+    }
+
+    /// How many times `close` ended the menus' tracking.
+    private(set) var trackingCancels = 0
+
+    /// Stops looking for the processes, leaving the menus as they are.
+    func stop() {
+        scanning?.cancel()
+        scanning = nil
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { rebuild() }

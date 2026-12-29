@@ -102,3 +102,32 @@
 "Force Quit and Unmount" = "Завершить принудительно и размонтировать";
 "These programs are using the disk. Unmount Bar can quit them and then unmount the disk. Programs with unsaved changes will offer to save them." = "Эти программы используют диск. Unmount Bar может завершить их и затем размонтировать диск. Программы с несохранёнными изменениями предложат их сохранить.";
 "macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Unmounting anyway may lose data that hasn’t been written yet." = "macOS не сообщила, какая программа использует диск. Возможно, это системная служба, которая скоро закончит работу: попробуйте ещё раз. При принудительном размонтировании могут потеряться ещё не записанные данные.";
+
+/* Updates */
+"Check for Updates…" = "Проверить обновления…";
+"Checking for Updates…" = "Проверка обновлений…";
+"Update to %@…" = "Обновить до %@…";
+"Updating to %@…" = "Обновление до %@…";
+"Updating to %@" = "Обновление до %@";
+"Unmount Bar Update" = "Обновление Unmount Bar";
+"Unmount Bar is up to date" = "Установлена последняя версия Unmount Bar";
+"Version %@ is the newest version." = "Версия %@ — самая новая.";
+"A new version of Unmount Bar is available" = "Доступна новая версия Unmount Bar";
+"Unmount Bar %@ is available. You have %@." = "Доступна версия Unmount Bar %@. У вас установлена %@.";
+"You skipped this version earlier." = "Ранее вы пропустили эту версию.";
+"Release Notes" = "Что нового";
+"Skip This Version" = "Пропустить эту версию";
+"Later" = "Позже";
+"Install Update" = "Установить обновление";
+"Waiting for Unmount Bar to finish with the disk. The update continues by itself." = "Ждём, пока Unmount Bar закончит работу с диском. Обновление продолжится само.";
+"Downloading…" = "Загрузка…";
+"Installing… Unmount Bar will reopen by itself." = "Установка… Unmount Bar откроется заново сам.";
+"The update didn’t work" = "Не удалось обновить";
+"Open Releases Page" = "Открыть страницу релизов";
+"This build has no update source." = "У этой сборки нет источника обновлений.";
+"GitHub didn’t answer. Check the internet connection and try again." = "GitHub не ответил. Проверьте подключение к интернету и попробуйте ещё раз.";
+"The download failed." = "Загрузка не удалась.";
+"The download is damaged (its checksum doesn’t match)." = "Загруженный файл повреждён (контрольная сумма не совпадает).";
+"The download doesn’t contain Unmount Bar." = "В загруженном файле нет Unmount Bar.";
+"The new version’s signature isn’t valid." = "Подпись новой версии недействительна.";
+"Unmount Bar can’t replace itself in %@. Download the new version from GitHub instead." = "Unmount Bar не может заменить себя в папке %@. Скачайте новую версию с GitHub.";

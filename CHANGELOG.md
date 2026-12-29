@@ -4,6 +4,8 @@
 
 - The menu no longer closes after Unmount or Mount in a disk's submenu: its rows are updated in place instead of being replaced while clicked.
 - An unmounted disk's name is greyed out along with its icon, and its row has a mount button next to the eject button. It mounts every volume of the disk, asking for passwords as needed.
+- The menu no longer closes when an ejected disk's row folds away.
+- Check for Updates in the menu (manual only): a small window offers the new version, with Skip This Version and Later, downloads it, checks its checksum and signature, waits until no disk operation is under way, and replaces the app in one atomic step. Cancelling, failing or quitting before that step changes nothing and leaves nothing downloaded behind.
 
 ## 0.2.0-alpha
 

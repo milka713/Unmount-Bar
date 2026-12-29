@@ -29,6 +29,8 @@ FULL_VERSION=${FULL_VERSION:-0.1.0-dev}
 SHORT_VERSION=${FULL_VERSION%%-*}
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 IDENTITY=${WL_SIGN_IDENTITY:--}
+# Where Check for Updates looks for new versions (GitHub "owner/repo").
+UPDATE_REPOSITORY=${WL_UPDATE_REPOSITORY:-milka713/Unmount-Bar}
 
 for arch in arm64 x86_64; do
   echo "==> building $arch ($CONFIG)"
@@ -63,6 +65,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>   <string>$SHORT_VERSION</string>
   <key>CFBundleVersion</key>              <string>$BUILD</string>
   <key>WLVersion</key>                    <string>$FULL_VERSION</string>
+  <key>WLUpdateRepository</key>           <string>$UPDATE_REPOSITORY</string>
   <key>CFBundleDevelopmentRegion</key>    <string>en</string>
   <key>CFBundleLocalizations</key>        <array><string>en</string></array>
   <key>LSMinimumSystemVersion</key>       <string>$MIN_OS</string>

@@ -63,7 +63,19 @@ final class EjectCoordinator: EjectControl {
         self.ui = ui
     }
 
-    var isBusy: Bool { !activities.isEmpty }
+    var isBusy: Bool { !activities.isEmpty || asking }
+    /// A question about ending a process is on screen.
+    private var asking = false
+    /// An update is putting the new version in place: nothing new starts.
+    private(set) var isHeld = false
+
+    func hold() -> Bool {
+        guard !isBusy else { return false }
+        isHeld = true
+        return true
+    }
+
+    func release() { isHeld = false }
     func isEjecting(_ id: String) -> Bool { activities[id] != nil }
     func activity(_ id: String) -> DriveActivity? { activities[id] }
 
@@ -74,7 +86,7 @@ final class EjectCoordinator: EjectControl {
     /// being done to it; the task ends with it.
     @discardableResult
     func start(_ drive: Drive, action: DriveAction = .eject) -> Task<FlowOutcome, Never>? {
-        guard activities[drive.id] == nil else { return nil }
+        guard activities[drive.id] == nil, !isHeld else { return nil }
         activities[drive.id] = action == .eject ? .ejecting : .unmounting
         onChange?()
         return Task {
@@ -105,7 +117,7 @@ final class EjectCoordinator: EjectControl {
     /// cancels. True if every one mounted.
     @discardableResult
     func startMount(_ volumes: [VolumeInfo], of drive: Drive) -> Task<Bool, Never>? {
-        guard activities[drive.id] == nil, !volumes.isEmpty else { return nil }
+        guard activities[drive.id] == nil, !volumes.isEmpty, !isHeld else { return nil }
         activities[drive.id] = .mounting
         onChange?()
         return Task {
@@ -161,8 +173,12 @@ final class EjectCoordinator: EjectControl {
     /// One process, from a drive's menu, after the user confirms.
     @discardableResult
     func confirmAndQuit(_ blocker: Blocker, title: String) -> Task<Terminator.Outcome, Never>? {
+        guard !isHeld else { return nil }
         willAlert?()
-        guard ui.confirmQuit(title, blocker.isPrivileged) else { return nil }
+        asking = true
+        let confirmed = ui.confirmQuit(title, blocker.isPrivileged)
+        asking = false
+        guard confirmed else { return nil }
         return Task { await services.terminate([blocker]) }
     }
 }

@@ -142,6 +142,38 @@ struct StatusMenuTests {
         status.menu.close()
     }
 
+    final class FakeUpdates: UpdateControl {
+        var menuItem: UpdateMenuItem = .check
+        var clicks = 0
+        func menuClicked() { clicks += 1 }
+    }
+
+    @Test func updateItem() {
+        _ = NSApplication.shared
+        let updates = FakeUpdates()
+        let status = StatusMenu(monitor: FakeSource(), coordinator: FakeControl(), loginItem: FakeLogin(),
+                                scan: { _ in [] }, timing: Self.instant, confirmEjectAll: { _ in true }, updates: updates)
+        defer { status.remove() }
+        status.menu.open()
+        #expect(status.menu.titles.suffix(4) == ["Open at Login", "Check for Updates…", "About Unmount Bar", "Quit Unmount Bar"])
+        #expect(status.updateItem?.image == nil)
+        status.menu.click("Check for Updates…")
+        #expect(updates.clicks == 1)
+        status.menu.close()
+        for (item, title) in [(UpdateMenuItem.checking, "Checking for Updates…"), (.update("0.3.0"), "Update to 0.3.0…"),
+                              (.updating("0.3.0"), "Updating to 0.3.0…"), (.check, "Check for Updates…")] {
+            updates.menuItem = item
+            status.menu.open()
+            #expect(status.updateItem?.title == title)
+            #expect((status.updateItem?.image != nil) == title.contains("0.3.0"))
+            status.menu.close()
+        }
+        // Without an update source, no item at all.
+        let (plain, _) = make()
+        defer { plain.remove() }
+        #expect(plain.updateItem == nil)
+    }
+
     @Test func loginSwitch() {
         let login = FakeLogin()
         let (status, _) = make(login: login)
@@ -162,6 +194,7 @@ struct StatusMenuTests {
         defer { status.remove() }
         status.menu.open()
         let row = rowViews(status)[0]
+        let submenu = status.driveMenus["disk4"]
 
         status.finished(drive, .ejected)
         #expect(row.state == .ejected)
@@ -170,6 +203,9 @@ struct StatusMenuTests {
         #expect(await until { status.rows.isEmpty })
         #expect(!status.placeholder.isHidden)
         #expect(status.ejectAll.isEnabled == false)
+        // Folding the row never ends the menu's tracking: the menu stays open.
+        #expect(submenu?.trackingCancels == 0)
+        #expect(status.isOpen)
 
         // The monitor still lists it for a moment: no row comes back.
         status.refresh()
