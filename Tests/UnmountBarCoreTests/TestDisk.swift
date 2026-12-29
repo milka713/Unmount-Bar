@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-@testable import WhoLocksCore
+@testable import UnmountBarCore
 
 /// A small disk image attached for a test: a real disk to DiskArbitration,
 /// so the tests exercise the same paths as a USB hard disk.
@@ -10,15 +10,21 @@ final class TestDisk: @unchecked Sendable {
     let image: URL
     let name: String
     let mountPath: String
+    /// The volume's device (`disk9s1`).
+    let volume: String
+    /// The password, for an encrypted APFS volume.
+    let password: String?
     /// The physical whole disk (`disk8`).
     let physical: String
     /// All device entries hdiutil reported.
     let entries: [String]
 
     /// `browsable: false` keeps it out of Finder and Spotlight (`-nobrowse`).
-    init(_ fs: FileSystem = .hfs, browsable: Bool = false, sizeMB: Int = 16) throws {
+    /// A `password` makes it an encrypted APFS volume.
+    init(_ fs: FileSystem = .hfs, browsable: Bool = false, sizeMB: Int = 16, password: String? = nil) throws {
+        self.password = password
         name = "WLT\(UInt32.random(in: 100_000...999_999))"
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wholocks-tests", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("unmountbar-tests", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         image = dir.appendingPathComponent("\(name).dmg")
         try Self.run("/usr/bin/hdiutil", ["create", "-quiet", "-size", "\(sizeMB)m", "-fs", fs.rawValue,
@@ -35,10 +41,21 @@ final class TestDisk: @unchecked Sendable {
         // image also lists its synthesized container, numbered after it).
         let wholes = entries.filter { $0.range(of: #"^disk\d+$"#, options: .regularExpression) != nil }
         guard let first = wholes.min(by: { Int($0.dropFirst(4))! < Int($1.dropFirst(4))! }),
-              let mount = entities.compactMap({ $0["mount-point"] as? String }).first else {
+              let mounted = entities.first(where: { $0["mount-point"] != nil }),
+              var mount = mounted["mount-point"] as? String,
+              let dev = (mounted["dev-entry"] as? String)?.replacingOccurrences(of: "/dev/", with: "") else {
             throw TestDiskError.badOutput
         }
         physical = first
+        volume = dev
+        if let password {
+            // Erased again as an encrypted volume; it comes back mounted.
+            try Self.run("/usr/sbin/diskutil", ["apfs", "eraseVolume", dev, "-name", name, "-passphrase", password])
+            let info = try Self.run("/usr/sbin/diskutil", ["info", "-plist", dev])
+            guard let d = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
+                  let point = d["MountPoint"] as? String, !point.isEmpty else { throw TestDiskError.badOutput }
+            mount = point
+        }
         mountPath = mount
         // Keep Spotlight off it: the tests decide who holds the disk.
         FileManager.default.createFile(atPath: mountPath + "/.metadata_never_index", contents: nil)
@@ -54,8 +71,8 @@ final class TestDisk: @unchecked Sendable {
     /// A Drive as DriveCatalog would build it.
     var drive: Drive {
         Drive(id: physical, model: nil, kind: .diskImage, isEjectable: true, volumes: [
-            VolumeInfo(bsdName: nil, name: name, mountPath: mountPath, format: nil,
-                       totalBytes: nil, availableBytes: nil, isReadOnly: false),
+            VolumeInfo(bsdName: volume, name: name, mountPath: isMounted ? mountPath : nil, format: nil,
+                       totalBytes: nil, availableBytes: nil, isReadOnly: false, isEncrypted: password != nil),
         ])
     }
 

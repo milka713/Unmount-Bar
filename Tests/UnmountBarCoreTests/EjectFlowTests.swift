@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import WhoLocksCore
+@testable import UnmountBarCore
 
 /// Services that replay scripted answers and record what was asked.
 @MainActor
@@ -21,7 +21,10 @@ final class FakeServices: EjectServices {
         self.scans = scans
     }
 
-    func eject(_ drive: Drive, force: Bool) async -> EjectResult {
+    private(set) var actions: [DriveAction] = []
+
+    func perform(_ action: DriveAction, on drive: Drive, force: Bool) async -> EjectResult {
+        actions.append(action)
         ejects.append(force)
         return ejectResults.isEmpty ? .ejected : ejectResults.removeFirst()
     }

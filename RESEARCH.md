@@ -1,4 +1,4 @@
-# WhoLocks: исследование перед разработкой
+# Unmount Bar: исследование перед разработкой
 
 Цель: лёгкое приложение для menu bar на macOS 14–27. Оно показывает подключённые хранилища в реальном времени, называет процессы, которые держат том, и извлекает диск. Если диск занят, приложение безопасно завершает эти процессы и извлекает диск. Язык Swift, сборка нативная.
 
@@ -26,7 +26,7 @@
 ## 2. Архитектура в одной картинке
 
 ```
-┌────────────── WhoLocks.app (LSUIElement, без Dock) ──────────────┐
+┌────────────── Unmount Bar.app (LSUIElement, без Dock) ──────────────┐
 │  MenuBar UI (SwiftUI)                                            │
 │    ├─ VolumeMonitor  ← DiskArbitration callbacks + NSWorkspace   │
 │    ├─ BlockerScanner ← libproc (свои процессы, без root)         │
@@ -35,7 +35,7 @@
 │                 │ XPC (NSXPCConnection, .privileged)             │
 └─────────────────┼────────────────────────────────────────────────┘
                   ▼
-   WhoLocksHelper (LaunchDaemon, root, SMAppService.daemon)
+   UnmountBarHelper (LaunchDaemon, root, SMAppService.daemon)
      ├─ scan(volumePath) → pids + открытые файлы (видит root-процессы)
      └─ terminate(pid, signal)  (с allowlist/denylist и проверкой клиента)
 ```

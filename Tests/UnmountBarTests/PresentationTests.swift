@@ -1,7 +1,7 @@
 import AppKit
 import Testing
-@testable import WhoLocks
-@testable import WhoLocksCore
+@testable import UnmountBar
+@testable import UnmountBarCore
 
 @MainActor
 @Suite("Presentation")

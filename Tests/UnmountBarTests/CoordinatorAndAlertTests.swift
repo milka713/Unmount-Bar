@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import Testing
 import UserNotifications
-@testable import WhoLocks
-@testable import WhoLocksCore
+@testable import UnmountBar
+@testable import UnmountBarCore
 
 @MainActor
 @Suite("Eject coordinator")
@@ -15,6 +15,9 @@ struct CoordinatorTests {
         var ejected: [String] = []
         var confirm = true
         var confirms: [(String, Bool)] = []
+        var passwords: [String?] = []
+        var passwordErrors: [String?] = []
+        var mountFailures: [String?] = []
     }
 
     func ui(_ seen: Seen) -> EjectCoordinator.UI {
@@ -22,15 +25,20 @@ struct CoordinatorTests {
             ask: { seen.asked.append($0.stage); return seen.answers.isEmpty ? .cancel : seen.answers.removeFirst() },
             showFailure: { _, message in seen.failures.append(message) },
             confirmQuit: { title, privileged in seen.confirms.append((title, privileged)); return seen.confirm },
-            ejected: { seen.ejected.append($0.id) })
+            ejected: { seen.ejected.append($0.id) },
+            askPassword: { _, error in
+                seen.passwordErrors.append(error)
+                return seen.passwords.isEmpty ? nil : seen.passwords.removeFirst()
+            },
+            showMountFailure: { _, message in seen.mountFailures.append(message) })
     }
 
     @Test func ejectNotifiesAndTracksProgress() async {
         let seen = Seen()
-        let c = EjectCoordinator(services: ScriptedServices(eject: [.ejected]), ui: ui(seen))
+        let c = EjectCoordinator(services: ScriptedServices(eject: [.ejected]), mounter: ScriptedMounter(), ui: ui(seen))
         var changes: [String] = []
         c.onChange = { changes.append("change \(c.isBusy)") }
-        c.onFinished = { _, outcome in changes.append("finished \(outcome == .ejected)") }
+        c.onFinished = { _, _, outcome in changes.append("finished \(outcome == .ejected)") }
         let drive = makeDrive()
         let task = c.start(drive)
         #expect(c.isEjecting("disk4"))
@@ -45,7 +53,7 @@ struct CoordinatorTests {
 
     @Test func failureIsShown() async {
         let seen = Seen()
-        let c = EjectCoordinator(services: ScriptedServices(eject: [.failed(status: 1, message: "Broken")]), ui: ui(seen))
+        let c = EjectCoordinator(services: ScriptedServices(eject: [.failed(status: 1, message: "Broken")]), mounter: ScriptedMounter(), ui: ui(seen))
         var alerts = 0
         c.willAlert = { alerts += 1 }
         #expect(await c.start(makeDrive())?.value == .failed(message: "Broken"))
@@ -58,7 +66,7 @@ struct CoordinatorTests {
         let seen = Seen()
         let services = ScriptedServices(eject: [.busy(dissenter: nil)], scans: [[makeBlocker(9)]])
         services.ejectResults += [.busy(dissenter: nil), .busy(dissenter: nil)] // the retries
-        let c = EjectCoordinator(services: services, ui: ui(seen))
+        let c = EjectCoordinator(services: services, mounter: ScriptedMounter(), ui: ui(seen))
         var alerts = 0
         c.willAlert = { alerts += 1 }
         c.eject(makeDrive())
@@ -72,7 +80,7 @@ struct CoordinatorTests {
     @Test func quitAsksFirst() async {
         let seen = Seen()
         let services = ScriptedServices(eject: [])
-        let c = EjectCoordinator(services: services, ui: ui(seen))
+        let c = EjectCoordinator(services: services, mounter: ScriptedMounter(), ui: ui(seen))
         var alerts = 0
         c.willAlert = { alerts += 1 }
         seen.confirm = false
@@ -88,7 +96,7 @@ struct CoordinatorTests {
 
     @Test func ejectAllGoesOneAfterAnother() async {
         let seen = Seen()
-        let c = EjectCoordinator(services: ScriptedServices(eject: [.ejected, .failed(status: 1, message: "x")]), ui: ui(seen))
+        let c = EjectCoordinator(services: ScriptedServices(eject: [.ejected, .failed(status: 1, message: "x")]), mounter: ScriptedMounter(), ui: ui(seen))
         var started: [String] = []
         c.onChange = { started.append(c.ejecting.sorted().joined(separator: ",")) }
         let outcomes = await c.startAll([makeDrive(id: "disk4"), makeDrive(id: "disk6")]).value
@@ -112,7 +120,7 @@ struct CoordinatorTests {
     @Test func liveUIIsWired() {
         // The live wiring exists; showing it needs a person at the screen.
         _ = EjectCoordinator.UI.live
-        _ = EjectCoordinator(services: SystemEjectServices(ejector: Ejector()))
+        _ = EjectCoordinator(services: SystemEjectServices(ejector: Ejector()), mounter: Mounter())
     }
 }
 

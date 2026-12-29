@@ -1,7 +1,7 @@
 import AppKit
-import WhoLocksCore
+import UnmountBarCore
 
-/// A menu row WhoLocks lays out itself, for rows that act without closing
+/// A menu row Unmount Bar lays out itself, for rows that act without closing
 /// the menu: a click on a view in a menu reaches the view, and the menu
 /// stays open. It draws the system's selection when the pointer is over it,
 /// and can grow or shrink while the menu is open.
@@ -122,6 +122,8 @@ final class DriveRowView: MenuRowView {
 
     private(set) var drive: Drive
     private(set) var state: State = .idle
+    /// What the row says while the drive is busy.
+    private(set) var activity: DriveActivity = .ejecting
     var onEject: (@MainActor () -> Void)?
 
     let icon = NSImageView()
@@ -179,10 +181,16 @@ final class DriveRowView: MenuRowView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(drive: Drive, ejecting: Bool) {
+        update(drive: drive, activity: ejecting ? .ejecting : nil)
+    }
+
+    /// The drive as it is now, and what is being done to it.
+    func update(drive: Drive, activity: DriveActivity?) {
         guard state != .ejected else { return }
-        let newState: State = ejecting ? .ejecting : .idle
-        guard drive != self.drive || newState != state else { return }
+        let newState: State = activity == nil ? .idle : .ejecting
+        guard drive != self.drive || newState != state || (activity != nil && activity != self.activity) else { return }
         self.drive = drive
+        if let activity { self.activity = activity }
         state = newState
         show()
     }
@@ -206,7 +214,7 @@ final class DriveRowView: MenuRowView {
             ejectButton.image = NSImage(systemSymbolName: "eject.fill", accessibilityDescription: String(localized: "Eject", bundle: .app))
             spinner.stopAnimation(nil)
         case .ejecting:
-            subtitle.stringValue = String(localized: "Ejecting…", bundle: .app)
+            subtitle.stringValue = activity.text
             ejectButton.isHidden = true
             spinner.startAnimation(nil)
         case .ejected:
@@ -216,6 +224,8 @@ final class DriveRowView: MenuRowView {
             spinner.stopAnimation(nil)
         }
         icon.image = Presentation.driveImage(drive, busy: state == .ejecting)
+        // Not mounted: shown dimmer, as Finder shows an unavailable item.
+        icon.alphaValue = drive.isMounted || drive.volumes.isEmpty ? 1 : 0.55
         highlightChanged()
     }
 

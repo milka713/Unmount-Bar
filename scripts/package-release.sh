@@ -1,9 +1,9 @@
 #!/bin/bash
-# Package build/WhoLocks.app as a disk image for a GitHub release.
+# Package "build/Unmount Bar.app" as a disk image for a GitHub release.
 #
 #   scripts/package-release.sh
 #
-# Writes build/release/WhoLocks-<version>.dmg and its .sha256.
+# Writes build/release/UnmountBar-<version>.dmg and its .sha256.
 #
 # Notarization runs when these are set (GitHub secrets in release.yml):
 #   WL_SIGN_IDENTITY            the Developer ID Application identity the app was signed with
@@ -12,12 +12,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="build/WhoLocks.app"
+APP="build/Unmount Bar.app"
 OUT=build/release
 [ -d "$APP" ] || { echo "build the app first: scripts/build-app.sh" >&2; exit 1; }
 VERSION=$(defaults read "$PWD/$APP/Contents/Info.plist" WLVersion)
-NAME="WhoLocks-$VERSION.dmg"
-VOLUME="WhoLocks $VERSION"
+NAME="UnmountBar-$VERSION.dmg"
+VOLUME="Unmount Bar $VERSION"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -44,9 +44,9 @@ fi
 # The app copied off the image must still pass a strict signature check.
 CHECK=$(mktemp -d)
 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$CHECK/mnt" "$OUT/$NAME" >/dev/null
-ditto "$CHECK/mnt/WhoLocks.app" "$CHECK/WhoLocks.app"
+ditto "$CHECK/mnt/Unmount Bar.app" "$CHECK/Unmount Bar.app"
 hdiutil detach -force "$CHECK/mnt" >/dev/null
-codesign --verify --strict "$CHECK/WhoLocks.app"
+codesign --verify --strict "$CHECK/Unmount Bar.app"
 rm -rf "$CHECK"
 (cd "$OUT" && shasum -a 256 "$NAME" > "$NAME.sha256")
 ls -l "$OUT"

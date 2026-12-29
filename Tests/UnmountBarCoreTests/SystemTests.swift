@@ -1,7 +1,7 @@
 import DiskArbitration
 import Foundation
 import Testing
-@testable import WhoLocksCore
+@testable import UnmountBarCore
 
 /// Against real disk images: attach, hold, scan, eject.
 @MainActor

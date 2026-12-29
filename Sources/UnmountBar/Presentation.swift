@@ -1,5 +1,5 @@
 import AppKit
-import WhoLocksCore
+import UnmountBarCore
 
 /// How drives and processes are named and pictured. Nothing here reads from
 /// the external disks: their pictures are system symbols, not the volume's
@@ -37,7 +37,9 @@ enum Presentation {
         var parts: [String] = []
         if let model = drive.model { parts.append(model) }
         parts.append(kindName(drive.kind))
-        parts.append(capacity(total: drive.totalBytes, available: drive.availableBytes))
+        parts.append(drive.isMounted || drive.volumes.isEmpty
+                     ? capacity(total: drive.totalBytes, available: drive.availableBytes)
+                     : String(localized: "Not mounted", bundle: .app))
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -103,7 +105,7 @@ enum Presentation {
         let image: NSImage
         // An app's icon, unless the app itself lives on this disk: its icon
         // would then be read from the disk.
-        let onDisk = drive?.volumes.contains { b.path?.hasPrefix($0.mountPath + "/") == true } ?? false
+        let onDisk = drive?.mountPaths.contains { b.path?.hasPrefix($0 + "/") == true } ?? false
         if isApp, !onDisk, let icon = app?.icon {
             icon.size = NSSize(width: iconSize, height: iconSize)
             image = icon

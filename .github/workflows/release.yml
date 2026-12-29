@@ -71,9 +71,9 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "WhoLocks $version" > notes.md
+          [ -s notes.md ] || echo "Unmount Bar $version" > notes.md
           gh release create "$GITHUB_REF_NAME" build/release/* "${pre[@]}" \
-            --title "WhoLocks $version" --notes-file notes.md
+            --title "Unmount Bar $version" --notes-file notes.md
       - name: Clean up the keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

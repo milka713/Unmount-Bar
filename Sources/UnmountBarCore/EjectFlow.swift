@@ -26,6 +26,8 @@ public enum BlockedStage: Sendable, Equatable {
 
 public struct BlockedContext: Sendable, Equatable {
     public let drive: Drive
+    /// Ejecting, or only unmounting.
+    public var action: DriveAction = .eject
     public let stage: BlockedStage
     public let blockers: [Blocker]
     public let dissenter: pid_t?
@@ -41,7 +43,8 @@ public enum FlowOutcome: Sendable, Equatable {
 /// tests use their own.
 @MainActor
 public protocol EjectServices {
-    func eject(_ drive: Drive, force: Bool) async -> EjectResult
+    /// Ejects the drive, or with `.unmount` only unmounts its volumes.
+    func perform(_ action: DriveAction, on drive: Drive, force: Bool) async -> EjectResult
     func scan(_ drive: Drive, dissenter: pid_t?) async -> [Blocker]
     func terminate(_ blockers: [Blocker]) async -> Terminator.Outcome
     func forceQuit(_ blockers: [Blocker]) async -> Terminator.Outcome
@@ -61,11 +64,14 @@ public final class EjectFlow {
 
     private let services: EjectServices
     private let decide: Decide
+    /// Eject, or unmount and keep the device connected.
+    public let action: DriveAction
     /// Delays between the quick retries of a busy disk.
     public var retryDelays: [Duration] = [.seconds(1), .seconds(1)]
 
-    public init(services: EjectServices, decide: @escaping Decide) {
+    public init(services: EjectServices, action: DriveAction = .eject, decide: @escaping Decide) {
         self.services = services
+        self.action = action
         self.decide = decide
     }
 
@@ -81,12 +87,13 @@ public final class EjectFlow {
             case .busy(let dissenter):
                 let blockers = await services.scan(drive, dissenter: dissenter)
                 let stage: BlockedStage = blockers.isEmpty ? .unknownBlocker : askedToQuit ? .stillRunning : .blocked
-                let choice = await decide(BlockedContext(drive: drive, stage: stage, blockers: blockers, dissenter: dissenter))
+                let choice = await decide(BlockedContext(drive: drive, action: action, stage: stage,
+                                                         blockers: blockers, dissenter: dissenter))
                 switch choice {
                 case .cancel:
                     return .cancelled
                 case .retry:
-                    result = await services.eject(drive, force: false)
+                    result = await services.perform(action, on: drive, force: false)
                 case .quitAndEject, .forceQuitAndEject:
                     let targets = blockers.filter { ProcessCatalog.mayTerminate(name: $0.name, pid: $0.pid) }
                     let outcome = choice == .quitAndEject
@@ -97,18 +104,18 @@ public final class EjectFlow {
                     askedToQuit = true
                     result = await ejectRetrying(drive)
                 case .ejectAnyway:
-                    result = await services.eject(drive, force: true)
+                    result = await services.perform(action, on: drive, force: true)
                 }
             }
         }
     }
 
     private func ejectRetrying(_ drive: Drive) async -> EjectResult {
-        var result = await services.eject(drive, force: false)
+        var result = await services.perform(action, on: drive, force: false)
         for delay in retryDelays {
             guard case .busy = result else { break }
             await services.pause(delay)
-            result = await services.eject(drive, force: false)
+            result = await services.perform(action, on: drive, force: false)
         }
         return result
     }
@@ -123,13 +130,13 @@ public struct SystemEjectServices: EjectServices {
         self.ejector = ejector
     }
 
-    public func eject(_ drive: Drive, force: Bool) async -> EjectResult {
+    public func perform(_ action: DriveAction, on drive: Drive, force: Bool) async -> EjectResult {
         if force { sync() }
-        return await ejector.eject(drive, force: force)
+        return await ejector.perform(action, on: drive, force: force)
     }
 
     public func scan(_ drive: Drive, dissenter: pid_t?) async -> [Blocker] {
-        await BlockerScanner.scanInBackground(mountPaths: drive.volumes.map(\.mountPath), dissenter: dissenter)
+        await BlockerScanner.scanInBackground(mountPaths: drive.mountPaths, dissenter: dissenter)
     }
 
     public func terminate(_ blockers: [Blocker]) async -> Terminator.Outcome {

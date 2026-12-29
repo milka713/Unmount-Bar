@@ -1,7 +1,7 @@
 import AppKit
 import Testing
-@testable import WhoLocks
-@testable import WhoLocksCore
+@testable import UnmountBar
+@testable import UnmountBarCore
 
 @MainActor
 @Suite("Status menu", .serialized)
@@ -11,6 +11,9 @@ struct StatusMenuTests {
     func make(_ drives: [Drive] = [], control: FakeControl = FakeControl(), login: FakeLogin = FakeLogin(),
               scan: @escaping DriveMenu.Scan = { _ in [] },
               confirm: @escaping @MainActor ([Drive]) -> Bool = { _ in true }) -> (StatusMenu, FakeSource) {
+        // A status item needs the app's connection to the window server,
+        // which the shared application opens.
+        _ = NSApplication.shared
         let source = FakeSource(drives)
         let menu = StatusMenu(monitor: source, coordinator: control, loginItem: login, scan: scan, timing: Self.instant,
                               confirmEjectAll: confirm)
@@ -27,18 +30,18 @@ struct StatusMenuTests {
         let (status, _) = make()
         defer { status.remove() }
         #expect(status.item.button?.image?.tiffRepresentation == icon(.empty))
-        #expect(status.item.button?.toolTip == "WhoLocks")
+        #expect(status.item.button?.toolTip == "Unmount Bar")
         status.menu.open()
         #expect(status.menu.titles == ["External Disks", "No external disks connected", "—", "Eject All…", "—",
-                                       "Open at Login", "About WhoLocks", "Quit WhoLocks"])
+                                       "Open at Login", "About Unmount Bar", "Quit Unmount Bar"])
         #expect(status.menu.items[0].isSectionHeader)
         #expect(!status.placeholder.isHidden)
         #expect(!status.placeholder.isEnabled)
         #expect(status.ejectAll.isEnabled == false)
         #expect(status.ejectAll.keyEquivalent == "e")
         status.ejectEverything() // nothing to eject: no question
-        #expect(status.menu.item(titled: "Quit WhoLocks")?.keyEquivalent == "q")
-        #expect(status.menu.item(titled: "About WhoLocks")?.isEnabled == true)
+        #expect(status.menu.item(titled: "Quit Unmount Bar")?.keyEquivalent == "q")
+        #expect(status.menu.item(titled: "About Unmount Bar")?.isEnabled == true)
         status.menu.close()
     }
 
@@ -124,6 +127,19 @@ struct StatusMenuTests {
         row.layoutSubtreeIfNeeded()
         row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
         #expect(control.ejected.isEmpty)
+    }
+
+    @Test func unmountedDriveKeepsItsRow() {
+        let (status, source) = make([makeDrive()])
+        defer { status.remove() }
+        status.menu.open()
+        status.finished(makeDrive(), .ejected, action: .unmount)
+        source.drives = [makeUnmountedDrive()]
+        status.refresh()
+        let row = status.rows["disk4"]?.row
+        #expect(row?.state == .idle, "no “Ejected” for an unmount")
+        #expect(row?.subtitle.stringValue.hasSuffix("Not mounted") == true)
+        status.menu.close()
     }
 
     @Test func loginSwitch() {
@@ -340,7 +356,7 @@ struct DriveMenuTests {
         let control = FakeControl()
         let menu = DriveMenu(drive: makeDrive(), coordinator: control, scan: { _ in [] })
         menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
-        #expect(menu.menu.titles == ["Eject “Photos”", "—", "In Use By", "Checking…", "—", "Show in Finder"])
+        #expect(menu.menu.titles == ["Eject “Photos”", "Unmount “Photos”", "—", "In Use By", "Checking…", "—", "Show in Finder"])
         #expect(menu.menu.item(titled: "Checking…")?.isEnabled == false)
         let eject = menu.menu.items.first as? RowItem<ActionRowView>
         eject?.row.click(at: .zero) // the menu stays open
@@ -356,7 +372,7 @@ struct DriveMenuTests {
     @Test func severalVolumes() {
         let menu = DriveMenu(drive: makeDrive(volumes: 2), coordinator: FakeControl(), scan: { _ in [] })
         menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
-        #expect(menu.menu.titles == ["Eject “Photos, Photos 2”", "—", "Volumes", "Photos", "Photos 2", "—", "In Use By", "Checking…"])
+        #expect(menu.menu.titles == ["Eject “Photos, Photos 2”", "Unmount “Photos, Photos 2”", "—", "Volumes", "Photos", "Photos 2", "—", "In Use By", "Checking…"])
         #expect(menu.menu.item(titled: "Photos 2")?.subtitleText == Presentation.capacity(total: 2_000_000_000_000, available: 1_000_000_000_000))
     }
 
@@ -384,7 +400,7 @@ struct DriveMenuTests {
         #expect(control.quits.map(\.0) == [pids[0]])
 
         // While ejecting, nothing can be clicked.
-        menu.update(drive: menu.drive, ejecting: true)
+        menu.update(drive: menu.drive, activity: .ejecting)
         #expect(menu.menu.titles.first == "Ejecting…")
         #expect(menu.menu.item(titled: "vlc")?.isEnabled == false)
 
@@ -399,10 +415,10 @@ struct DriveMenuTests {
         let script = ScanScript([[]])
         let menu = DriveMenu(drive: makeDrive(), coordinator: FakeControl(), scan: { script.next($0, nil) },
                              interval: .milliseconds(20))
-        menu.update(drive: makeDrive(name: "Renamed"), ejecting: false)
+        menu.update(drive: makeDrive(name: "Renamed"), activity: nil)
         #expect(menu.drive.displayName == "Renamed")
         #expect(menu.menu.items.isEmpty, "built only when opened")
-        menu.update(drive: menu.drive, ejecting: false) // no change
+        menu.update(drive: menu.drive, activity: nil) // no change
         menu.menu.open()
         #expect(await until { menu.blockers != nil })
         menu.close()

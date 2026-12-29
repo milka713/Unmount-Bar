@@ -11,6 +11,15 @@ public enum EjectResult: Sendable, Equatable {
     case failed(status: Int32, message: String?)
 }
 
+/// What to do with a drive.
+public enum DriveAction: Sendable, Equatable {
+    /// Unmount every volume, then eject the device: it can be unplugged.
+    case eject
+    /// Unmount every volume and leave the device connected, to be mounted
+    /// again without unplugging it.
+    case unmount
+}
+
 /// Unmounts every volume of a drive, then ejects the physical disk, through
 /// DiskArbitration as Finder does.
 @MainActor
@@ -33,12 +42,21 @@ public final class Ejector {
     /// ejected: for APFS that is the disk under the synthesized container,
     /// which ejecting the container alone would leave attached.
     public func eject(_ drive: Drive, force: Bool = false) async -> EjectResult {
-        for volume in drive.volumes {
-            let url = URL(fileURLWithPath: volume.mountPath)
+        await perform(.eject, on: drive, force: force)
+    }
+
+    /// Every volume unmounted, the device left connected.
+    public func unmount(_ drive: Drive, force: Bool = false) async -> EjectResult {
+        await perform(.unmount, on: drive, force: force)
+    }
+
+    public func perform(_ action: DriveAction, on drive: Drive, force: Bool = false) async -> EjectResult {
+        for path in drive.mountPaths {
+            let url = URL(fileURLWithPath: path)
             let result = force ? await forceUnmount(url) : await unmount(url)
             if result != .ejected { return result }
         }
-        guard drive.kind != .network, drive.isEjectable,
+        guard action == .eject, drive.kind != .network, drive.isEjectable,
               let physical = DADiskCreateFromBSDName(kCFAllocatorDefault, session, drive.id) else { return .ejected }
         return await eject(physical)
     }

@@ -1,12 +1,12 @@
 import AppKit
 import ServiceManagement
-import WhoLocksCore
+import UnmountBarCore
 
 /// The menu bar item and its menu. A real NSMenu, as the system's own items
 /// use: macOS highlights the icon and places the menu under it, keeps the
 /// menu bar shown over a full-screen app while the menu is open, closes the
 /// menu when the user swipes to another space, and handles the keyboard.
-/// WhoLocks is an agent app (LSUIElement), so its menu opens over full-screen
+/// Unmount Bar is an agent app (LSUIElement), so its menu opens over full-screen
 /// apps too.
 ///
 /// Each drive is a row with an eject button; ejecting keeps the menu open
@@ -63,7 +63,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
-        item.button?.toolTip = "WhoLocks"
+        item.button?.toolTip = "Unmount Bar"
         item.behavior = []
 
         placeholder.isEnabled = false
@@ -91,8 +91,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         login.title = String(localized: "Open at Login", bundle: .app)
         login.row.title.stringValue = login.title
         login.row.setAccessibilityLabel(login.title)
-        about.title = String(localized: "About WhoLocks", bundle: .app)
-        quit.title = String(localized: "Quit WhoLocks", bundle: .app)
+        about.title = String(localized: "About Unmount Bar", bundle: .app)
+        quit.title = String(localized: "Quit Unmount Bar", bundle: .app)
     }
 
     /// Every drive, after the user agrees, one after another.
@@ -121,7 +121,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// An eject finished: an ejected drive's row shows the check mark, then
     /// folds away.
-    func finished(_ drive: Drive, _ outcome: FlowOutcome) {
+    func finished(_ drive: Drive, _ outcome: FlowOutcome, action: DriveAction = .eject) {
+        // An unmounted drive stays, its row showing it.
+        guard action == .eject else { return }
         if outcome == .ejected { ejected.insert(drive.id) }
         guard let row = rows[drive.id] else { return }
         if outcome == .ejected, !isOpen {
@@ -158,8 +160,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             if rows[drive.id] != nil, ejected.contains(drive.id), !animated {
                 removeRow(drive.id)
             } else if let row = rows[drive.id] {
-                row.row.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
-                driveMenus[drive.id]?.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
+                row.row.update(drive: drive, activity: coordinator.activity(drive.id))
+                driveMenus[drive.id]?.update(drive: drive, activity: coordinator.activity(drive.id))
             } else if !ejected.contains(drive.id) {
                 add(drive, animated: animated)
             }
@@ -183,7 +185,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func add(_ drive: Drive, animated: Bool) {
         let view = DriveRowView(drive: drive)
-        view.update(drive: drive, ejecting: coordinator.isEjecting(drive.id))
+        view.update(drive: drive, activity: coordinator.activity(drive.id))
         let row = RowItem(view, title: drive.displayName)
         let sub = DriveMenu(drive: drive, coordinator: coordinator, scan: scan)
         driveMenus[drive.id] = sub
@@ -259,7 +261,7 @@ final class DriveMenu: NSObject, NSMenuDelegate {
     private let coordinator: any EjectControl
     private let scan: Scan
     private let interval: Duration
-    private var ejecting = false
+    private var activity: DriveActivity?
     /// The last scan, nil before the first one finishes.
     private(set) var blockers: [Blocker]?
     private var scanning: Task<Void, Never>?
@@ -276,10 +278,10 @@ final class DriveMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
     }
 
-    func update(drive: Drive, ejecting: Bool) {
-        guard drive != self.drive || ejecting != self.ejecting else { return }
+    func update(drive: Drive, activity: DriveActivity?) {
+        guard drive != self.drive || activity != self.activity else { return }
         self.drive = drive
-        self.ejecting = ejecting
+        self.activity = activity
         if isOpen { rebuild() }
     }
 
@@ -296,7 +298,8 @@ final class DriveMenu: NSObject, NSMenuDelegate {
         scanning = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let found = await self.scan(self.drive.volumes.map(\.mountPath))
+                let paths = self.drive.mountPaths
+                let found = paths.isEmpty ? [] : await self.scan(paths)
                 guard !Task.isCancelled else { return }
                 if found != self.blockers {
                     self.blockers = found
@@ -316,32 +319,56 @@ final class DriveMenu: NSObject, NSMenuDelegate {
     private func rebuild() {
         var items: [NSMenuItem] = []
         let network = drive.kind == .network
-        if ejecting {
-            let busy = NSMenuItem(title: String(localized: "Ejecting…", bundle: .app), action: nil, keyEquivalent: "")
+        let name = drive.displayName
+        if let activity {
+            let busy = NSMenuItem(title: activity.text, action: nil, keyEquivalent: "")
             busy.isEnabled = false
             items.append(busy)
         } else {
-            let title = network ? String(localized: "Disconnect “\(drive.displayName)”", bundle: .app)
-                                : String(localized: "Eject “\(drive.displayName)”", bundle: .app)
-            // Acts without closing the menu: the drive's row shows the eject.
-            let eject = RowItem(ActionRowView(title, symbol: "eject.fill") { [weak self] in
+            // These act without closing the menu: the drive's row shows them.
+            let title = network ? String(localized: "Disconnect “\(name)”", bundle: .app)
+                                : String(localized: "Eject “\(name)”", bundle: .app)
+            items.append(RowItem(ActionRowView(title, symbol: "eject.fill") { [weak self] in
                 guard let self else { return }
                 self.coordinator.eject(self.drive)
-            }, title: title)
-            items.append(eject)
-        }
-
-        if drive.volumes.count > 1 {
-            items.append(.separator())
-            items.append(.sectionHeader(title: String(localized: "Volumes", bundle: .app)))
-            for v in drive.volumes {
-                let row = ActionItem(v.name) { NSWorkspace.shared.open(URL(fileURLWithPath: v.mountPath)) }
-                row.setSubtitle(Presentation.capacity(total: v.totalBytes, available: v.availableBytes))
-                row.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
-                items.append(row)
+            }, title: title))
+            if !network, drive.isMounted {
+                let unmount = String(localized: "Unmount “\(name)”", bundle: .app)
+                let row = ActionRowView(unmount, symbol: "eject") { [weak self] in
+                    guard let self else { return }
+                    self.coordinator.unmount(self.drive)
+                }
+                row.toolTip = String(localized: "The disk stays connected and can be mounted again.", bundle: .app)
+                items.append(RowItem(row, title: unmount))
             }
         }
 
+        if drive.volumes.count > 1 || !drive.unmountedVolumes.isEmpty {
+            items.append(.separator())
+            items.append(.sectionHeader(title: String(localized: "Volumes", bundle: .app)))
+            for v in drive.volumes {
+                if let path = v.mountPath {
+                    let row = ActionItem(v.name) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                    row.setSubtitle(Presentation.capacity(total: v.totalBytes, available: v.availableBytes))
+                    row.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
+                    items.append(row)
+                } else {
+                    let title = String(localized: "Mount “\(v.name)”", bundle: .app)
+                    let row = ActionRowView(title, symbol: v.isEncrypted ? "lock.fill" : "arrow.up.circle") { [weak self] in
+                        guard let self else { return }
+                        self.coordinator.mount(v, of: self.drive)
+                    }
+                    row.isEnabled = activity == nil
+                    if v.isEncrypted { row.toolTip = String(localized: "Encrypted: asks for its password", bundle: .app) }
+                    items.append(RowItem(row, title: title))
+                }
+            }
+        }
+
+        guard drive.isMounted else {
+            if items.map(StatusMenu.signature) != menu.items.map(StatusMenu.signature) { menu.items = items }
+            return
+        }
         items.append(.separator())
         items.append(.sectionHeader(title: String(localized: "In Use By", bundle: .app)))
         switch blockers {
@@ -363,16 +390,16 @@ final class DriveMenu: NSObject, NSMenuDelegate {
                 }
                 row.image = look.image
                 row.setSubtitle(look.subtitle)
-                row.isEnabled = look.canEnd && !ejecting
+                row.isEnabled = look.canEnd && activity == nil
                 row.toolTip = look.canEnd ? String(localized: "Click to quit", bundle: .app) : nil
                 items.append(row)
             }
         }
 
-        if drive.volumes.count == 1, let v = drive.volumes.first {
+        if drive.volumes.count == 1, let path = drive.volumes.first?.mountPath {
             items.append(.separator())
             items.append(ActionItem(String(localized: "Show in Finder", bundle: .app)) {
-                NSWorkspace.shared.open(URL(fileURLWithPath: v.mountPath))
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
             })
         }
 
@@ -431,7 +458,13 @@ extension VolumeMonitor: DriveSource {}
 protocol EjectControl: AnyObject {
     var isBusy: Bool { get }
     func isEjecting(_ id: String) -> Bool
+    /// What is being done to the drive now, if anything.
+    func activity(_ id: String) -> DriveActivity?
     func eject(_ drive: Drive)
+    /// Unmounts the drive's volumes and leaves it connected.
+    func unmount(_ drive: Drive)
+    /// Mounts one of its volumes again.
+    func mount(_ volume: VolumeInfo, of drive: Drive)
     /// Ejects these drives one after another.
     func ejectAll(_ drives: [Drive])
     func quit(_ blocker: Blocker, title: String)

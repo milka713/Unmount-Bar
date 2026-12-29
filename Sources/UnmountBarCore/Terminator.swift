@@ -116,22 +116,7 @@ public enum Terminator {
     }
 
     static func run(_ tool: String, _ arguments: [String]) async -> (status: Int32, error: String) {
-        let p = Process()
-        let errors = Pipe()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = arguments
-        p.standardInput = FileHandle.nullDevice
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = errors
-        do { try p.run() } catch { return (-1, "\(error)") }
-        // Read to the end while it runs (a full pipe would stop it), then
-        // collect its status; off the main thread, which never waits.
-        return await withCheckedContinuation { (continuation: CheckedContinuation<(status: Int32, error: String), Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let data = errors.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                continuation.resume(returning: (p.terminationStatus, String(decoding: data, as: UTF8.self)))
-            }
-        }
+        let result = await Tool.run(tool, arguments)
+        return (result.status, result.output)
     }
 }

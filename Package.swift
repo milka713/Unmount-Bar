@@ -7,16 +7,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "WhoLocks",
+    name: "UnmountBar",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "WhoLocks", targets: ["WhoLocks"]),
+        .executable(name: "UnmountBar", targets: ["UnmountBar"]),
     ],
     targets: [
         // Disks, the processes that hold them, ejecting, terminating.
         // No UI code lives here.
         .target(
-            name: "WhoLocksCore",
+            name: "UnmountBarCore",
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 .linkedFramework("DiskArbitration"),
@@ -25,18 +25,18 @@ let package = Package(
         ),
         // The menu bar agent.
         .executableTarget(
-            name: "WhoLocks",
-            dependencies: ["WhoLocksCore"],
+            name: "UnmountBar",
+            dependencies: ["UnmountBarCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
-            name: "WhoLocksCoreTests",
-            dependencies: ["WhoLocksCore"],
+            name: "UnmountBarCoreTests",
+            dependencies: ["UnmountBarCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
-            name: "WhoLocksTests",
-            dependencies: ["WhoLocks", "WhoLocksCore"],
+            name: "UnmountBarTests",
+            dependencies: ["UnmountBar", "UnmountBarCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

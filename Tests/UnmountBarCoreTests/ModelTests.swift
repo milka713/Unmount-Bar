@@ -1,7 +1,7 @@
 import DiskArbitration
 import Foundation
 import Testing
-@testable import WhoLocksCore
+@testable import UnmountBarCore
 
 @Suite("Process catalog")
 struct ProcessCatalogTests {

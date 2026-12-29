@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-alpha
+
+- Renamed from WhoLocks to Unmount Bar (app, bundle `io.github.milka713.UnmountBar`, repository).
+- Unmount without ejecting: the disk stays connected and listed as "Not mounted", and its volumes can be mounted again from the submenu.
+- Encrypted APFS volumes, which macOS locks on unmount, ask for their password to mount again; a wrong password asks again. The password is passed to `diskutil` on standard input and not kept.
+- A disk no longer drops out of the list for a moment right after it is mounted.
+- Slightly smaller menu bar icon.
+- Tested on a USB flash drive as well as disk images.
+
 ## 0.1.0-alpha
 
 First alpha, tested on disk images.

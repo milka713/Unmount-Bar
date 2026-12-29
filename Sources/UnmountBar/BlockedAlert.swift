@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
-import WhoLocksCore
+import UnmountBarCore
 
 /// The window shown when a disk cannot be ejected: a system alert, so it
 /// looks like macOS's own on every version (Liquid Glass on macOS 26 and
@@ -38,14 +38,19 @@ enum BlockedAlert {
         prepared.model?.start()
         let response = present(prepared.alert)
         prepared.model?.stop()
-        return prepared.choice(for: response) { present(forceAlert(context.drive)) == .alertFirstButtonReturn }
+        return prepared.choice(for: response) {
+            present(forceAlert(context.drive, action: context.action)) == .alertFirstButtonReturn
+        }
     }
 
     static func prepare(_ context: BlockedContext, scan: @escaping BlockerListModel.Scan = BlockerListModel.liveScan) -> Prepared {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.icon = Presentation.circle(Presentation.symbol(context.drive.kind), size: 64)
-        alert.messageText = String(localized: "“\(context.drive.displayName)” can’t be ejected", bundle: .app)
+        let name = context.drive.displayName
+        let unmount = context.action == .unmount
+        alert.messageText = unmount ? String(localized: "“\(name)” can’t be unmounted", bundle: .app)
+                                    : String(localized: "“\(name)” can’t be ejected", bundle: .app)
 
         var choices: [BlockedChoice] = []
         func button(_ title: String, _ choice: BlockedChoice, destructive: Bool = false) {
@@ -56,19 +61,25 @@ enum BlockedAlert {
         let anyPrivileged = context.blockers.contains(where: \.isPrivileged)
         switch context.stage {
         case .blocked:
-            alert.informativeText = String(localized: "These programs are using the disk. WhoLocks can quit them and then eject the disk. Programs with unsaved changes will offer to save them.", bundle: .app)
-            button(String(localized: "Quit Programs and Eject", bundle: .app), .quitAndEject)
+            alert.informativeText = unmount
+                ? String(localized: "These programs are using the disk. Unmount Bar can quit them and then unmount the disk. Programs with unsaved changes will offer to save them.", bundle: .app)
+                : String(localized: "These programs are using the disk. Unmount Bar can quit them and then eject the disk. Programs with unsaved changes will offer to save them.", bundle: .app)
+            button(unmount ? String(localized: "Quit Programs and Unmount", bundle: .app)
+                           : String(localized: "Quit Programs and Eject", bundle: .app), .quitAndEject)
             button(String(localized: "Cancel", bundle: .app), .cancel)
         case .stillRunning:
             alert.informativeText = String(localized: "Some programs did not quit. You can force them to quit, but anything they haven’t saved will be lost.", bundle: .app)
-            button(String(localized: "Force Quit and Eject", bundle: .app), .forceQuitAndEject, destructive: true)
+            button(unmount ? String(localized: "Force Quit and Unmount", bundle: .app)
+                           : String(localized: "Force Quit and Eject", bundle: .app), .forceQuitAndEject, destructive: true)
             button(String(localized: "Cancel", bundle: .app), .cancel)
-            button(String(localized: "Eject Anyway", bundle: .app), .ejectAnyway, destructive: true)
+            button(anyway(unmount), .ejectAnyway, destructive: true)
         case .unknownBlocker:
-            alert.informativeText = String(localized: "macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Ejecting anyway may lose data that hasn’t been written yet.", bundle: .app)
+            alert.informativeText = unmount
+                ? String(localized: "macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Unmounting anyway may lose data that hasn’t been written yet.", bundle: .app)
+                : String(localized: "macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Ejecting anyway may lose data that hasn’t been written yet.", bundle: .app)
             button(String(localized: "Try Again", bundle: .app), .retry)
             button(String(localized: "Cancel", bundle: .app), .cancel)
-            button(String(localized: "Eject Anyway", bundle: .app), .ejectAnyway, destructive: true)
+            button(anyway(unmount), .ejectAnyway, destructive: true)
         }
         if anyPrivileged, context.stage != .unknownBlocker {
             alert.informativeText += "\n\n" + String(localized: "Ending system services needs an administrator password.", bundle: .app)
@@ -91,13 +102,19 @@ enum BlockedAlert {
         return Prepared(alert: alert, choices: choices, model: model)
     }
 
+    static func anyway(_ unmount: Bool) -> String {
+        unmount ? String(localized: "Unmount Anyway", bundle: .app) : String(localized: "Eject Anyway", bundle: .app)
+    }
+
     /// The second question before a forced unmount.
-    static func forceAlert(_ drive: Drive) -> NSAlert {
+    static func forceAlert(_ drive: Drive, action: DriveAction = .eject) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = String(localized: "Eject “\(drive.displayName)” anyway?", bundle: .app)
+        let name = drive.displayName
+        alert.messageText = action == .unmount ? String(localized: "Unmount “\(name)” anyway?", bundle: .app)
+                                               : String(localized: "Eject “\(name)” anyway?", bundle: .app)
         alert.informativeText = String(localized: "Programs still have files open on this disk. Anything they haven’t saved will be lost, and files being written may be damaged.", bundle: .app)
-        alert.addButton(withTitle: String(localized: "Eject Anyway", bundle: .app)).hasDestructiveAction = true
+        alert.addButton(withTitle: anyway(action == .unmount)).hasDestructiveAction = true
         alert.addButton(withTitle: String(localized: "Cancel", bundle: .app)).keyEquivalent = "\u{1b}"
         return alert
     }
@@ -115,6 +132,42 @@ enum BlockedAlert {
             : String(localized: "If it has unsaved changes, it will offer to save them.", bundle: .app)
         alert.addButton(withTitle: String(localized: "Quit", bundle: .app))
         alert.addButton(withTitle: String(localized: "Cancel", bundle: .app)).keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    /// The password of an encrypted volume, to mount it. Nil if cancelled.
+    /// `error` is what went wrong with the last try.
+    static func askPassword(_ volume: VolumeInfo, error: String?) -> String? {
+        let (alert, field) = passwordAlert(volume, error: error)
+        alert.window.initialFirstResponder = field
+        guard present(alert) == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+
+    static func passwordAlert(_ volume: VolumeInfo, error: String?) -> (NSAlert, NSSecureTextField) {
+        let alert = NSAlert()
+        alert.icon = Presentation.circle("lock.fill", size: 64)
+        alert.messageText = String(localized: "Enter the password for “\(volume.name)”", bundle: .app)
+        alert.informativeText = error.map { String(localized: "That didn’t work: \($0)", bundle: .app) }
+            ?? String(localized: "The volume is encrypted. macOS locks it whenever it is unmounted.", bundle: .app)
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = String(localized: "Password", bundle: .app)
+        alert.accessoryView = field
+        alert.addButton(withTitle: String(localized: "Mount", bundle: .app))
+        alert.addButton(withTitle: String(localized: "Cancel", bundle: .app)).keyEquivalent = "\u{1b}"
+        return (alert, field)
+    }
+
+    static func showMountFailure(_ volume: VolumeInfo, message: String?) {
+        present(mountFailureAlert(volume, message: message))
+    }
+
+    static func mountFailureAlert(_ volume: VolumeInfo, message: String?) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "“\(volume.name)” couldn’t be mounted", bundle: .app)
+        alert.informativeText = message ?? String(localized: "macOS reported an error. Try again in a moment.", bundle: .app)
+        alert.addButton(withTitle: String(localized: "OK", bundle: .app))
         return alert
     }
 
@@ -148,7 +201,7 @@ enum BlockedAlert {
     }
 
     /// Shows an alert on whichever space is in front, full-screen ones
-    /// included (WhoLocks is an agent app), and waits for the answer.
+    /// included (Unmount Bar is an agent app), and waits for the answer.
     @discardableResult
     static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
         alert.window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -191,7 +244,7 @@ final class BlockerListModel {
                 guard let interval = self?.interval else { return }
                 try? await Task.sleep(for: interval)
                 guard let self, !Task.isCancelled else { return }
-                let paths = self.drive.volumes.map(\.mountPath)
+                let paths = self.drive.mountPaths
                 // The dissenter only while it is still running.
                 let d = self.dissenter.flatMap { BlockerScanner.isAlive($0) ? $0 : nil }
                 let now = await self.scan(paths, d)

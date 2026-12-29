@@ -1,6 +1,6 @@
 import Foundation
 
-/// The language WhoLocks speaks: English unless the user picks Russian in
+/// The language Unmount Bar speaks: English unless the user picks Russian in
 /// the menu, whatever the system's language. Every string is looked up in
 /// the chosen language's folder of the app's resources.
 public enum Language: String, CaseIterable, Sendable {

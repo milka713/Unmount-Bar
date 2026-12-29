@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build build/WhoLocks.app: one universal bundle for Intel and Apple Silicon.
+# Build "build/Unmount Bar.app": one universal bundle for Intel and Apple Silicon.
 #
 #   scripts/build-app.sh            release build
 #   scripts/build-app.sh --debug    debug build (faster, unoptimised)
@@ -19,8 +19,9 @@ cd "$(dirname "$0")/.."
 CONFIG=release
 [ "${1:-}" = "--debug" ] && CONFIG=debug
 
-APP_NAME="WhoLocks"
-BUNDLE_ID="app.wholocks.WhoLocks"
+APP_NAME="Unmount Bar"
+EXECUTABLE="UnmountBar"
+BUNDLE_ID="io.github.milka713.UnmountBar"
 MIN_OS="14.0"
 LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
 FULL_VERSION=${WL_VERSION:-${LAST_TAG#v}}
@@ -31,16 +32,16 @@ IDENTITY=${WL_SIGN_IDENTITY:--}
 
 for arch in arm64 x86_64; do
   echo "==> building $arch ($CONFIG)"
-  swift build -c "$CONFIG" --triple "$arch-apple-macosx$MIN_OS" --product WhoLocks 2>&1 \
+  swift build -c "$CONFIG" --triple "$arch-apple-macosx$MIN_OS" --product "$EXECUTABLE" 2>&1 \
     | grep -vE '^\[[0-9]+/[0-9]+\]' || true
-  [ -x ".build/$arch-apple-macosx/$CONFIG/WhoLocks" ] || { echo "build failed ($arch)" >&2; exit 1; }
+  [ -x ".build/$arch-apple-macosx/$CONFIG/$EXECUTABLE" ] || { echo "build failed ($arch)" >&2; exit 1; }
 done
 
 APP="build/$APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-lipo -create ".build/arm64-apple-macosx/$CONFIG/WhoLocks" ".build/x86_64-apple-macosx/$CONFIG/WhoLocks" \
-  -output "$APP/Contents/MacOS/WhoLocks"
+lipo -create ".build/arm64-apple-macosx/$CONFIG/$EXECUTABLE" ".build/x86_64-apple-macosx/$CONFIG/$EXECUTABLE" \
+  -output "$APP/Contents/MacOS/$EXECUTABLE"
 
 [ -f Resources/AppIcon.icns ] || swift scripts/make-icon.swift Resources/AppIcon.icns
 cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
@@ -56,7 +57,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key>                 <string>$APP_NAME</string>
   <key>CFBundleDisplayName</key>          <string>$APP_NAME</string>
   <key>CFBundleIdentifier</key>           <string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key>           <string>WhoLocks</string>
+  <key>CFBundleExecutable</key>           <string>$EXECUTABLE</string>
   <key>CFBundleIconFile</key>             <string>AppIcon</string>
   <key>CFBundlePackageType</key>          <string>APPL</string>
   <key>CFBundleShortVersionString</key>   <string>$SHORT_VERSION</string>
@@ -73,7 +74,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key>             <string>NSApplication</string>
   <key>NSHumanReadableCopyright</key>     <string>© 2026 milka713. MIT License.</string>
   <!-- osascript asks for the administrator password to end root's processes. -->
-  <key>NSAppleEventsUsageDescription</key> <string>WhoLocks asks macOS for an administrator password to end system processes that keep a disk busy.</string>
+  <key>NSAppleEventsUsageDescription</key> <string>$APP_NAME asks macOS for an administrator password to end system processes that keep a disk busy.</string>
 </dict>
 </plist>
 PLIST
@@ -84,5 +85,5 @@ else
   codesign --force --options runtime --timestamp --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
 fi
 codesign --verify --strict "$APP" && echo "==> signature ok ($IDENTITY)"
-echo "==> $(lipo -archs "$APP/Contents/MacOS/WhoLocks")"
+echo "==> $(lipo -archs "$APP/Contents/MacOS/$EXECUTABLE")"
 echo "==> $APP ($FULL_VERSION)"

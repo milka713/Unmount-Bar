@@ -1,4 +1,4 @@
-# dmgbuild settings for the release disk image: WhoLocks on the left,
+# dmgbuild settings for the release disk image: Unmount Bar on the left,
 # Applications on the right, an arrow between them, in a window just big
 # enough for them.
 #

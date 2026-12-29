@@ -1,12 +1,12 @@
-/* WhoLocks — русская локализация. Ключи — английские строки из кода. */
+/* Unmount Bar — русская локализация. Ключи — английские строки из кода. */
 
 /* Menu */
 "External Disks" = "Внешние диски";
 "No external disks connected" = "Внешние диски не подключены";
 "Eject All" = "Извлечь все";
 "Open at Login" = "Открывать при входе";
-"About WhoLocks" = "О программе WhoLocks";
-"Quit WhoLocks" = "Завершить WhoLocks";
+"About Unmount Bar" = "О программе Unmount Bar";
+"Quit Unmount Bar" = "Завершить Unmount Bar";
 "Ejecting…" = "Извлечение…";
 "Eject “%@”" = "Извлечь «%@»";
 "Disconnect “%@”" = "Отключить «%@»";
@@ -45,7 +45,7 @@
 
 /* Alerts */
 "“%@” can’t be ejected" = "Не удаётся извлечь «%@»";
-"These programs are using the disk. WhoLocks can quit them and then eject the disk. Programs with unsaved changes will offer to save them." = "Эти программы используют диск. WhoLocks может закрыть их и извлечь диск. Программы с несохранёнными изменениями предложат их сохранить.";
+"These programs are using the disk. Unmount Bar can quit them and then eject the disk. Programs with unsaved changes will offer to save them." = "Эти программы используют диск. Unmount Bar может закрыть их и извлечь диск. Программы с несохранёнными изменениями предложат их сохранить.";
 "Quit Programs and Eject" = "Закрыть программы и извлечь";
 "Cancel" = "Отменить";
 "Some programs did not quit. You can force them to quit, but anything they haven’t saved will be lost." = "Некоторые программы не закрылись. Их можно завершить принудительно, но всё несохранённое в них пропадёт.";
@@ -79,3 +79,26 @@
 "Eject All…" = "Извлечь все…";
 "Eject all disks?" = "Извлечь все диски?";
 "These disks will be ejected one after another: %@." = "Диски будут извлечены по очереди: %@.";
+
+/* Mounting and unmounting */
+"Unmount “%@”" = "Размонтировать «%@»";
+"The disk stays connected and can be mounted again." = "Диск останется подключённым, его можно будет снова смонтировать.";
+"Mount “%@”" = "Смонтировать «%@»";
+"Encrypted: asks for its password" = "Зашифрован: попросит пароль";
+"Mount" = "Смонтировать";
+"Mounting…" = "Монтирование…";
+"Unmounting…" = "Размонтирование…";
+"Not mounted" = "Не смонтирован";
+"Untitled" = "Без названия";
+"Password" = "Пароль";
+"Enter the password for “%@”" = "Введите пароль для «%@»";
+"That didn’t work: %@" = "Не получилось: %@";
+"The volume is encrypted. macOS locks it whenever it is unmounted." = "Том зашифрован. macOS блокирует его каждый раз при размонтировании.";
+"“%@” couldn’t be mounted" = "Не удалось смонтировать «%@»";
+"“%@” can’t be unmounted" = "Не удаётся размонтировать «%@»";
+"Unmount “%@” anyway?" = "Всё равно размонтировать «%@»?";
+"Unmount Anyway" = "Всё равно размонтировать";
+"Quit Programs and Unmount" = "Завершить программы и размонтировать";
+"Force Quit and Unmount" = "Завершить принудительно и размонтировать";
+"These programs are using the disk. Unmount Bar can quit them and then unmount the disk. Programs with unsaved changes will offer to save them." = "Эти программы используют диск. Unmount Bar может завершить их и затем размонтировать диск. Программы с несохранёнными изменениями предложат их сохранить.";
+"macOS didn’t say which program is using the disk. It may be a system service that finishes in a moment: try again. Unmounting anyway may lose data that hasn’t been written yet." = "macOS не сообщила, какая программа использует диск. Возможно, это системная служба, которая скоро закончит работу: попробуйте ещё раз. При принудительном размонтировании могут потеряться ещё не записанные данные.";

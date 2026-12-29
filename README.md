@@ -1,10 +1,12 @@
-# WhoLocks
+# Unmount Bar
 
 **English** · [Русский](README.ru.md)
 
-WhoLocks is a menu bar app for macOS that lists external disks and ejects them. When a disk can't be ejected because it's in use, the app shows which processes are using it and can quit them before ejecting.
+Unmount Bar is a menu bar app for macOS that lists external disks, ejects them, and unmounts or mounts them without unplugging. When a disk can't be ejected because it's in use, the app shows which processes are using it and can quit them first.
 
-Status: alpha. Tested on disk images so far, not yet on physical USB drives.
+The project was called WhoLocks before 0.2.0.
+
+Status: alpha. Tested on disk images and a USB flash drive.
 
 ## Features
 
@@ -18,6 +20,8 @@ Status: alpha. Tested on disk images so far, not yet on physical USB drives.
 
   Force quit (SIGKILL) and a forced unmount are available as separate, explicit choices, each with a warning.
 - For APFS disks, the physical device is ejected along with the APFS container.
+- **Unmount** in a disk's submenu unmounts its volumes and leaves the device connected. The disk stays in the list, dimmed, marked "Not mounted", and each of its volumes can be mounted again from the submenu without unplugging anything. The same dialogs as for ejecting appear if something is using the disk.
+- Encrypted APFS volumes: macOS locks such a volume every time it is unmounted, so mounting it again asks for its password. A wrong password asks again. The password goes to Apple's `diskutil` on its standard input, never on the command line, and isn't stored anywhere.
 - Eject All asks for confirmation and ejects the disks one at a time.
 - Uses the standard macOS menu and alerts, so the look follows the system version (Liquid Glass on macOS 26 and later).
 - No background polling. Processes are looked up only while a disk's submenu or the dialog is open. The app doesn't read from the disks, so it won't wake a sleeping drive.
@@ -31,10 +35,10 @@ The interface is in English. A Russian translation is in `Resources/ru.lproj` an
 
 ## Installation
 
-1. Download `WhoLocks-<version>.dmg` from [Releases](https://github.com/milka713/WhoLocks/releases).
-2. Open the disk image and drag WhoLocks to Applications. Don't run it from the disk image.
+1. Download `UnmountBar-<version>.dmg` from [Releases](https://github.com/milka713/Unmount-Bar/releases).
+2. Open the disk image and drag Unmount Bar to Applications. Don't run it from the disk image.
 3. For alpha builds, remove the quarantine attribute (see below).
-4. Open WhoLocks from Applications. It appears in the menu bar; there is no Dock icon or main window.
+4. Open Unmount Bar from Applications. It appears in the menu bar; there is no Dock icon or main window.
 5. To start it at login, enable **Open at Login** in its menu.
 
 ### Quarantine
@@ -44,25 +48,26 @@ macOS adds a quarantine attribute to downloaded files. An app with this attribut
 After copying the app to Applications, run in Terminal:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/WhoLocks.app
+xattr -dr com.apple.quarantine "/Applications/Unmount Bar.app"
 ```
 
-This removes the attribute from WhoLocks only and doesn't change any system settings.
+This removes the attribute from Unmount Bar only and doesn't change any system settings.
 
-Alternatively, try to open the app once, close the warning, then open **System Settings › Privacy & Security** and click **Open Anyway** next to the WhoLocks message.
+Alternatively, try to open the app once, close the warning, then open **System Settings › Privacy & Security** and click **Open Anyway** next to the Unmount Bar message.
 
 Signed and notarized releases won't need this step.
 
 Each release includes a `.sha256` file. To verify the download, place it next to the disk image and run in that folder:
 
 ```sh
-shasum -a 256 -c WhoLocks-<version>.dmg.sha256
+shasum -a 256 -c UnmountBar-<version>.dmg.sha256
 ```
 
 ## Usage
 
 - Click the menu bar icon to see the disks. Click the eject button at the end of a disk's row to eject it.
 - Hover over a disk to see the processes using it. Clicking a process quits only that process.
+- In the same submenu, **Unmount** keeps the disk connected; **Mount "…"** mounts a volume again.
 - **Eject All…** (⌘E) ejects all disks after confirmation.
 - Ending processes owned by root (Spotlight, Time Machine) requires an administrator password, which macOS asks for once.
 
@@ -70,17 +75,18 @@ shasum -a 256 -c WhoLocks-<version>.dmg.sha256
 
 | Part | Implementation |
 |---|---|
-| Disk list | DiskArbitration callbacks and NSWorkspace mount notifications. Volumes come from `FileManager.mountedVolumeURLs`, grouped by physical disk through IOKit. |
+| Disk list | DiskArbitration callbacks and NSWorkspace mount notifications. Mounted volumes come from `FileManager.mountedVolumeURLs`; volumes that aren't mounted come from the IOKit leaf media (`IOMedia`, `Leaf`) that DiskArbitration reports as mountable. System volumes (EFI, Recovery, APFS volumes with a role) are skipped. Everything is grouped by physical disk through IOKit. |
 | Processes using a disk | libproc: `proc_listpidspath` with `PROC_LISTPIDSPATH_PATH_IS_VOLUME` (the call used by `lsof` and `fuser`), then each process's open files and working directory. |
 | Process that blocked the eject | `FileManager.unmountVolume` reports its PID in `NSFileManagerUnmountDissentingProcessIdentifierErrorKey`. |
 | Eject | `FileManager.unmountVolume` for each volume, then `DADiskEject` on the physical disk. Forced unmount: `DADiskUnmount` with `kDADiskUnmountOptionForce`. |
+| Unmount and mount | Unmount: the same per-volume unmount as for ejecting, without `DADiskEject`. Mount: `DADiskMount`. A locked encrypted APFS volume refuses the mount (DiskArbitration status `0xC04D`, `ENOLCK`); there is no public API that takes a password, so the app runs `diskutil apfs unlockVolume <volume> -stdinpassphrase -nomount`, then `DADiskMount`. |
 | Ending processes | `NSRunningApplication.terminate()` for apps, `tmutil stopbackup` for Time Machine, SIGTERM (SIGHUP for shells) for others. Root processes are signalled through the macOS administrator prompt. |
 | UI | `NSStatusItem` with an `NSMenu`, which gives the system highlight, menu placement and behaviour over full-screen apps and across Spaces. Disk rows are menu items with custom views, so clicking eject doesn't close the menu. Dialogs are `NSAlert` with a SwiftUI accessory view. |
 
 Source layout:
 
-- `Sources/WhoLocksCore`: disks, processes, ejecting and ending processes; no UI. `EjectFlow` contains the busy → ask → quit → retry → force sequence behind a protocol, so it can be tested with fake services.
-- `Sources/WhoLocks`: the menu bar app. It runs as an agent (`LSUIElement`): no Dock icon, and its menu opens over full-screen apps.
+- `Sources/UnmountBarCore`: disks, processes, ejecting and ending processes; no UI. `EjectFlow` contains the busy → ask → quit → retry → force sequence behind a protocol, so it can be tested with fake services.
+- `Sources/UnmountBar`: the menu bar app. It runs as an agent (`LSUIElement`): no Dock icon, and its menu opens over full-screen apps.
 
 Without administrator rights, macOS shows an app only the current user's processes. Root processes appear in the list when macOS reports one of them as the cause of a failed eject. A privileged helper is planned; see `RESEARCH.md`.
 
@@ -89,7 +95,7 @@ Without administrator rights, macOS shows an app only the current user's process
 Requires Xcode 26 or later, selected with `xcode-select` (its macOS 26 SDK provides Liquid Glass).
 
 ```sh
-scripts/build-app.sh    # build/WhoLocks.app, universal, signed ad hoc
+scripts/build-app.sh    # build/Unmount Bar.app, universal, signed ad hoc
 scripts/test.sh         # tests and line coverage
 ```
 
@@ -105,10 +111,12 @@ DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
 
 - `EjectFlowTests`: all paths of the eject flow with scripted services.
 - `ModelTests`: process catalog, drive model, DiskArbitration result mapping.
+- `MountTests`: on real disk images (HFS+, APFS, ExFAT): unmount keeps the disk attached and listed, mount brings it back; an encrypted APFS image is locked after unmount, refuses a plain mount and a wrong password, and mounts after the right one.
 - `SystemTests`: run on real disk images (HFS+, APFS, ExFAT, FAT). They attach a disk, hold it with real processes (working directory, file open for writing or reading), scan it, and eject it free, busy and forced. They also cover the APFS physical disk lookup, attach and detach in the monitor, and ending processes with SIGTERM, SIGHUP and SIGKILL.
 - `PresentationTests`: names, subtitles, icons, menu items.
 - `MenuTests`: the menu and disk submenus with fake disks: rows appearing, updating, ejecting and being removed; the Eject All confirmation; the login switch.
 - `CoordinatorAndAlertTests`: ejects started from the menu, Eject All ordering, and the text, buttons and responses of each dialog.
+- `MountUITests`: unmount and mount from the menu, the password prompt and its retries, and the unmount wording of the dialogs.
 - `LanguageTests`: every UI string has a Russian translation with matching arguments.
 
 ### Releases
@@ -116,9 +124,9 @@ DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
 Releases are currently built on a Mac and uploaded manually:
 
 ```sh
-WL_VERSION=0.1.0-alpha scripts/build-app.sh
+WL_VERSION=0.2.0-alpha scripts/build-app.sh
 DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
-gh release create v0.1.0-alpha build/release/* --prerelease --title "WhoLocks 0.1.0-alpha" --notes-file CHANGELOG.md
+gh release create v0.2.0-alpha build/release/* --prerelease --title "Unmount Bar 0.2.0-alpha" --notes-file CHANGELOG.md
 ```
 
 With `WL_SIGN_IDENTITY` set to a Developer ID Application identity, the app is signed with the hardened runtime. With `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` (an App Store Connect API key), the disk image is also notarized and stapled.

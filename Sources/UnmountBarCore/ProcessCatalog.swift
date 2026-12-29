@@ -46,7 +46,7 @@ public enum ProcessCatalog {
         return roles[name] ?? .other
     }
 
-    /// Whether WhoLocks may end it. Finder is protected: it holds a volume
+    /// Whether Unmount Bar may end it. Finder is protected: it holds a volume
     /// only for the moment it takes to show it, and ending it closes every
     /// window the user has open.
     public static func mayTerminate(name: String, pid: pid_t) -> Bool {

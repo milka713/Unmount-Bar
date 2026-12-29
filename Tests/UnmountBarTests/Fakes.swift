@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-@testable import WhoLocks
-@testable import WhoLocksCore
+@testable import UnmountBar
+@testable import UnmountBarCore
 
 @MainActor
 final class FakeSource: DriveSource {
@@ -12,11 +12,17 @@ final class FakeSource: DriveSource {
 @MainActor
 final class FakeControl: EjectControl {
     var ejectingIDs: Set<String> = []
+    var activities: [String: DriveActivity] = [:]
     private(set) var ejected: [String] = []
+    private(set) var unmounted: [String] = []
+    private(set) var mounted: [String] = []
     private(set) var quits: [(pid_t, String)] = []
 
     var isBusy: Bool { !ejectingIDs.isEmpty }
-    func isEjecting(_ id: String) -> Bool { ejectingIDs.contains(id) }
+    func isEjecting(_ id: String) -> Bool { ejectingIDs.contains(id) || activities[id] != nil }
+    func activity(_ id: String) -> DriveActivity? { activities[id] ?? (ejectingIDs.contains(id) ? .ejecting : nil) }
+    func unmount(_ drive: Drive) { unmounted.append(drive.id) }
+    func mount(_ volume: VolumeInfo, of drive: Drive) { mounted.append(volume.id) }
     private(set) var ejectedAll: [[String]] = []
     func eject(_ drive: Drive) { ejected.append(drive.id) }
     func ejectAll(_ drives: [Drive]) { ejectedAll.append(drives.map(\.id)) }
@@ -39,14 +45,16 @@ final class ScriptedServices: EjectServices {
     var ejectResults: [EjectResult]
     var scans: [[Blocker]]
     private(set) var terminated: [[pid_t]] = []
+    private(set) var actions: [DriveAction] = []
 
     init(eject: [EjectResult], scans: [[Blocker]] = []) {
         ejectResults = eject
         self.scans = scans
     }
 
-    func eject(_ drive: Drive, force: Bool) async -> EjectResult {
-        ejectResults.isEmpty ? .ejected : ejectResults.removeFirst()
+    func perform(_ action: DriveAction, on drive: Drive, force: Bool) async -> EjectResult {
+        actions.append(action)
+        return ejectResults.isEmpty ? .ejected : ejectResults.removeFirst()
     }
 
     func scan(_ drive: Drive, dissenter: pid_t?) async -> [Blocker] {
@@ -60,6 +68,30 @@ final class ScriptedServices: EjectServices {
 
     func forceQuit(_ blockers: [Blocker]) async -> Terminator.Outcome { .done }
     func pause(_ duration: Duration) async {}
+}
+
+/// Mount services that replay scripted answers and record the passwords.
+@MainActor
+final class ScriptedMounter: MountServices {
+    var mounts: [MountResult]
+    var unlocks: [UnlockResult]
+    private(set) var passwords: [String] = []
+    private(set) var mountCalls = 0
+
+    init(mount: [MountResult] = [], unlock: [UnlockResult] = []) {
+        mounts = mount
+        unlocks = unlock
+    }
+
+    func mount(_ volume: VolumeInfo) async -> MountResult {
+        mountCalls += 1
+        return mounts.isEmpty ? .mounted : mounts.removeFirst()
+    }
+
+    func unlock(_ volume: VolumeInfo, password: String) async -> UnlockResult {
+        passwords.append(password)
+        return unlocks.isEmpty ? .unlocked : unlocks.removeFirst()
+    }
 }
 
 /// Scans that return a script of results, one per call, then the last again.
@@ -133,4 +165,16 @@ func unusedPIDs(_ count: Int) -> [pid_t] {
         pid += 1
     }
     return found
+}
+
+/// A drive whose volumes are connected but not mounted (`unmounted` of them).
+func makeUnmountedDrive(id: String = "disk4", name: String = "Photos", volumes: Int = 1, unmounted: Int = 1,
+                        encrypted: Bool = false) -> Drive {
+    let base = makeDrive(id: id, name: name, volumes: volumes)
+    return Drive(id: id, model: base.model, kind: base.kind, isEjectable: true, volumes: base.volumes.enumerated().map { i, v in
+        let off = i >= volumes - unmounted
+        return VolumeInfo(bsdName: v.bsdName, name: v.name, mountPath: off ? nil : v.mountPath, format: v.format,
+                          totalBytes: v.totalBytes, availableBytes: off ? nil : v.availableBytes, isReadOnly: false,
+                          isEncrypted: off && encrypted)
+    })
 }

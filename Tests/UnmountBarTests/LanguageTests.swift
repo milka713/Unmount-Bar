@@ -1,7 +1,7 @@
 import Foundation
 import Testing
-@testable import WhoLocks
-@testable import WhoLocksCore
+@testable import UnmountBar
+@testable import UnmountBarCore
 
 /// The repository's Resources folder, holding en.lproj and ru.lproj.
 let testResources: Bundle = {
@@ -82,7 +82,7 @@ struct LanguageTests {
     }
 
     @Test func choiceAndBundles() {
-        let defaults = UserDefaults(suiteName: "WhoLocksTests-\(UUID())")!
+        let defaults = UserDefaults(suiteName: "UnmountBarTests-\(UUID())")!
         Language.use(defaults: defaults, resources: testResources)
         defer { Language.use(defaults: .standard, resources: testResources) }
         #expect(Language.current == .english, "English unless chosen")

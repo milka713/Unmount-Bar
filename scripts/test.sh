@@ -14,7 +14,7 @@ swift test --enable-code-coverage "$@"
 
 PROFILE=$(swift test --show-codecov-path | sed 's/\.json$/.profdata/')
 PROFILE="$(dirname "$PROFILE")/default.profdata"
-BIN="$(swift build --show-bin-path)/WhoLocksPackageTests.xctest/Contents/MacOS/WhoLocksPackageTests"
+BIN="$(swift build --show-bin-path)/UnmountBarPackageTests.xctest/Contents/MacOS/UnmountBarPackageTests"
 if [ -f "$PROFILE" ] && [ -f "$BIN" ]; then
   echo "==> coverage"
   xcrun llvm-cov report "$BIN" -instr-profile "$PROFILE" -ignore-filename-regex='(\.build|Tests)/'

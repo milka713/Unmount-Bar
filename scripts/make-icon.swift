@@ -157,7 +157,7 @@ guard let out = args.first else {
     print("usage: make-icon.swift OUT.icns | --png OUT.png")
     exit(2)
 }
-let iconset = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("WhoLocks-\(getpid()).iconset")
+let iconset = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("UnmountBar-\(getpid()).iconset")
 try? FileManager.default.removeItem(at: iconset)
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 for base in [16, 32, 128, 256, 512] {
