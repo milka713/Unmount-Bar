@@ -1,11 +1,11 @@
 import Foundation
 
 /// Runs a command-line tool of the system off the main thread.
-enum Tool {
+public enum Tool {
     /// The tool's exit status and what it printed (standard output and
     /// error together). `input` goes to its standard input and nowhere
     /// else: a secret passed this way never shows in the process list.
-    static func run(_ tool: String, _ arguments: [String], input: Data? = nil) async -> (status: Int32, output: String) {
+    public static func run(_ tool: String, _ arguments: [String], input: Data? = nil) async -> (status: Int32, output: String) {
         let p = Process()
         let output = Pipe()
         p.executableURL = URL(fileURLWithPath: tool)

@@ -104,48 +104,72 @@ struct UpdaterTests {
         return (updater, defaults)
     }
 
+    /// Checks, and opens the offer it found from the menu.
     func available(_ u: Updater) async -> Bool {
-        await until { if case .available = u.state { true } else { false } }
+        guard await until(.seconds(30), { u.pending != nil && u.state == .idle }) else { return false }
+        u.menuClicked()
+        if case .available = u.state { return true }
+        return false
     }
 
     // MARK: Checking
 
-    @Test func findsANewerVersion() async {
+    @Test func findsANewerVersionInTheMenu() async {
         let (u, _) = make()
+        var changes = 0
+        u.onChange = { changes += 1 }
         #expect(u.menuItem == .check)
         #expect(!u.wantsWindow)
         u.menuClicked()
         #expect(u.state == .checking)
         #expect(u.menuItem == .checking)
-        #expect(u.wantsWindow)
+        #expect(!u.wantsWindow, "a check shows in the menu, not in a window")
         u.check() // already checking: nothing more
-        #expect(await until { u.state == .available(Self.release) })
+        #expect(await until { u.pending == Self.release })
+        #expect(u.state == .idle)
+        #expect(u.menuItem == .update("0.3.0-alpha"))
+        #expect(!u.wantsWindow)
+        #expect(changes >= 2, "the menu's row follows")
+        // Clicking it opens the offer.
+        u.menuClicked()
+        #expect(u.state == .available(Self.release))
+        #expect(u.wantsWindow)
         #expect(u.releasesPage?.absoluteString == "https://github.com/o/r/releases")
     }
 
-    @Test func upToDate() async {
+    @Test func upToDateShowsInTheMenuUntilItCloses() async {
         let (u, _) = make(feed: Self.feed("0.2.1-alpha"))
         u.check()
         #expect(await until { u.state == .upToDate })
-        u.dismiss()
+        #expect(u.menuItem == .upToDate)
+        #expect(!u.wantsWindow)
+        u.menuClicked() // checks again
+        #expect(u.state == .checking)
+        #expect(await until { u.state == .upToDate })
+        u.menuClosed()
         #expect(u.state == .idle)
-        u.menuClicked()
-        #expect(await until { u.state == .upToDate })
-        u.menuClicked() // checks again from the result
-        #expect(await until { u.state == .upToDate })
+        #expect(u.menuItem == .check)
+        u.menuClosed() // nothing to reset
+        #expect(u.state == .idle)
     }
 
     @Test func checkFailsCleanly() async {
         let (u, _) = make(fetchError: UpdateError.noAnswer)
         u.check()
-        #expect(await until { if case .failed = u.state { true } else { false } })
-        #expect(u.state == .failed(UpdateError.noAnswer.errorDescription!))
+        #expect(await until { if case .checkFailed = u.state { true } else { false } })
+        #expect(u.menuItem == .checkFailed(UpdateError.noAnswer.errorDescription!))
+        #expect(!u.wantsWindow)
+        u.menuClicked() // tries again
+        #expect(u.state == .checking)
+        #expect(await until { if case .checkFailed = u.state { true } else { false } })
+        u.dismiss()
+        #expect(u.state == .idle)
         let (bad, _) = make(feed: Data("nonsense".utf8))
         bad.check()
-        #expect(await until { if case .failed = bad.state { true } else { false } })
+        #expect(await until { if case .checkFailed = bad.state { true } else { false } })
         let (none, _) = make(repository: nil)
         none.check()
-        #expect(none.state == .failed("This build has no update source."))
+        #expect(none.state == .checkFailed("This build has no update source."))
         let (odd, _) = make(repository: "not-a-repo")
         #expect(odd.repository == nil)
     }
@@ -157,6 +181,7 @@ struct UpdaterTests {
         #expect(u.state == .idle)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(u.state == .idle, "a stopped check never comes back")
+        #expect(u.pending == nil)
     }
 
     // MARK: The offer
@@ -172,6 +197,8 @@ struct UpdaterTests {
         u.later()
         #expect(u.state == .idle)
         #expect(u.menuItem == .update("0.3.0-alpha"))
+        u.menuClosed()
+        #expect(u.menuItem == .update("0.3.0-alpha"), "still offered after the menu closes")
         u.menuClicked()
         #expect(u.state == .available(Self.release), "offered again without asking GitHub")
         u.dismiss() // the close button: Later
@@ -185,12 +212,14 @@ struct UpdaterTests {
         u.skip()
         #expect(u.state == .idle)
         #expect(defaults.string(forKey: Updater.skippedKey) == "0.3.0-alpha")
+        u.menuClosed()
         #expect(u.menuItem == .check)
-        // Asked for by hand, it is shown, marked as skipped.
+        // Asked for by hand, it is shown, marked as skipped, until the menu closes.
         u.check()
-        #expect(await available(u))
+        #expect(await until { u.pending == Self.release })
+        #expect(u.menuItem == .update("0.3.0-alpha"))
         #expect(u.isSkipped(Self.release))
-        u.later()
+        u.menuClosed()
         #expect(u.menuItem == .check, "a skipped version stays out of the menu")
         u.menuClicked()
         #expect(u.state == .checking)
@@ -370,11 +399,13 @@ struct UpdaterTests {
         window.willShow = { closedMenu += 1 }
         #expect(!window.isVisible)
         u.check()
+        #expect(await until { u.pending != nil })
+        #expect(!window.isVisible, "the check stays in the menu")
+        u.menuClicked() // the offer
         #expect(await until { window.isVisible })
         #expect(closedMenu == 1)
         #expect(window.window?.isMovableByWindowBackground == true)
         #expect(window.window?.level == .normal, "other windows can cover it")
-        #expect(await available(u))
         u.menuClicked() // brought forward
         #expect(closedMenu == 2)
         #expect(window.windowShouldClose(window.window!) == true) // Later

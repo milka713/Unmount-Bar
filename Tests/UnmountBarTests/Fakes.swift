@@ -25,6 +25,8 @@ final class FakeControl: EjectControl {
     func mount(_ volume: VolumeInfo, of drive: Drive) { mounted.append(volume.id) }
     private(set) var mountedDrives: [String] = []
     func mount(_ drive: Drive) { mountedDrives.append(drive.id) }
+    private(set) var unmountedVolumes: [String] = []
+    func unmount(_ volume: VolumeInfo, of drive: Drive) { unmountedVolumes.append(volume.id) }
     private(set) var ejectedAll: [[String]] = []
     func eject(_ drive: Drive) { ejected.append(drive.id) }
     func ejectAll(_ drives: [Drive]) { ejectedAll.append(drives.map(\.id)) }

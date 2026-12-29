@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.2.1-alpha (unreleased)
+## 0.2.1-alpha
 
 - The menu no longer closes after Unmount or Mount in a disk's submenu: its rows are updated in place instead of being replaced while clicked.
 - An unmounted disk's name is greyed out along with its icon, and its row has a mount button next to the eject button. It mounts every volume of the disk, asking for passwords as needed.
 - The menu no longer closes when an ejected disk's row folds away.
+- Each disk's row has an unmount button left of eject (the eject symbol in outline); once the disk is unmounted, the same place mounts it again with that symbol upside down. A lock after the name marks an encrypted disk and is no longer used as a button.
+- A click on a disk's row opens it in Finder; with Option held, Finder's Get Info window. On a disk that isn't mounted the click does nothing, and the submenu no longer closes on a click.
+- With more than one volume, the submenu lists each with its own buttons: Show in Finder and unmount, or mount. A click elsewhere on a volume does nothing.
+- The eject and mount buttons sit closer together.
+- Check for Updates runs inside the menu, which stays open: the row shows the check, then "Unmount Bar is up to date", the error, or the new version with a small Update… button in the accent colour.
 - Check for Updates in the menu (manual only): a small window offers the new version, with Skip This Version and Later, downloads it, checks its checksum and signature, waits until no disk operation is under way, and replaces the app in one atomic step. Cancelling, failing or quitting before that step changes nothing and leaves nothing downloaded behind.
 
 ## 0.2.0-alpha

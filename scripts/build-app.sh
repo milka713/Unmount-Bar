@@ -77,7 +77,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key>             <string>NSApplication</string>
   <key>NSHumanReadableCopyright</key>     <string>© 2026 milka713. MIT License.</string>
   <!-- osascript asks for the administrator password to end root's processes. -->
-  <key>NSAppleEventsUsageDescription</key> <string>$APP_NAME asks macOS for an administrator password to end system processes that keep a disk busy.</string>
+  <key>NSAppleEventsUsageDescription</key> <string>$APP_NAME asks macOS for an administrator password to end system processes that keep a disk busy, and asks Finder to show a disk’s Get Info window.</string>
 </dict>
 </plist>
 PLIST
@@ -85,7 +85,18 @@ PLIST
 if [ "$IDENTITY" = "-" ]; then
   codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
 else
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+  # The hardened runtime lets the app send Apple Events (Get Info in
+  # Finder) only with this entitlement.
+  ENTITLEMENTS="$(mktemp -t unmountbar).plist"
+  cat > "$ENTITLEMENTS" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.automation.apple-events</key> <true/>
+</dict></plist>
+ENT
+  codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+  rm -f "$ENTITLEMENTS"
 fi
 codesign --verify --strict "$APP" && echo "==> signature ok ($IDENTITY)"
 echo "==> $(lipo -archs "$APP/Contents/MacOS/$EXECUTABLE")"

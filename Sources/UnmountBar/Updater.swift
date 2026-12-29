@@ -33,6 +33,8 @@ protocol UpdateGate: AnyObject {
 enum UpdateMenuItem: Equatable {
     case check
     case checking
+    case upToDate
+    case checkFailed(String)
     /// Found earlier and set aside with Later.
     case update(String)
     case updating(String)
@@ -46,8 +48,11 @@ enum UpdateMenuItem: Equatable {
 final class Updater {
     enum State: Equatable {
         case idle
+        /// Checking, and the check's results: shown in the menu's row.
         case checking
         case upToDate
+        case checkFailed(String)
+        /// The offer, in the window.
         case available(AppRelease)
         /// For the app to finish what it is doing with a disk.
         case waiting(AppRelease)
@@ -61,9 +66,14 @@ final class Updater {
     /// "owner/repo"; nil for a build without an update source.
     let repository: String?
     let currentVersion: String
-    private(set) var state: State = .idle
-    /// Found, then set aside with Later: offered in the menu.
-    private(set) var pending: AppRelease?
+    private(set) var state: State = .idle { didSet { onChange?() } }
+    /// Found by a check, or set aside with Later: offered in the menu.
+    private(set) var pending: AppRelease? { didSet { onChange?() } }
+    /// Just found by a check the user asked for: offered even if skipped
+    /// before, until the menu closes.
+    private var justFound = false
+    /// Something the menu shows changed.
+    @ObservationIgnored var onChange: (@MainActor () -> Void)?
     /// The window should be brought forward.
     @ObservationIgnored var onShow: (@MainActor () -> Void)?
 
@@ -130,31 +140,50 @@ final class Updater {
         repository.flatMap { URL(string: "https://github.com/\($0)/releases") }
     }
 
-    /// Whether the update's window has something to show.
-    var wantsWindow: Bool { state != .idle }
+    /// Whether the update's window has something to show: the offer, the
+    /// download and install, or why they failed. A check shows in the menu.
+    var wantsWindow: Bool {
+        switch state {
+        case .idle, .checking, .upToDate, .checkFailed: false
+        case .available, .waiting, .downloading, .installing, .failed: true
+        }
+    }
 
     var menuItem: UpdateMenuItem {
         switch state {
         case .checking: .checking
+        case .upToDate: .upToDate
+        case .checkFailed(let message): .checkFailed(message)
         case .waiting(let r), .downloading(let r, _), .installing(let r): .updating(r.version)
-        case .idle, .upToDate, .available, .failed:
-            pending.map { isSkipped($0) ? .check : .update($0.version) } ?? .check
+        case .idle, .available, .failed:
+            pending.map { isSkipped($0) && !justFound ? .check : .update($0.version) } ?? .check
         }
     }
 
-    /// The menu's update item.
+    /// The menu's update row.
     func menuClicked() {
         switch state {
         case .idle:
-            if let pending, !isSkipped(pending) {
+            if let pending, !isSkipped(pending) || justFound {
                 state = .available(pending)
             } else {
                 check()
             }
-        case .upToDate, .failed:
+        case .upToDate, .checkFailed:
             check()
+        case .failed:
+            onShow?()
         case .checking, .available, .waiting, .downloading, .installing:
             onShow?()
+        }
+    }
+
+    /// The menu closed: a check's result has been seen.
+    func menuClosed() {
+        justFound = false
+        switch state {
+        case .upToDate, .checkFailed: state = .idle
+        default: onChange?()
         }
     }
 
@@ -166,7 +195,7 @@ final class Updater {
         default: break
         }
         guard let repository else {
-            state = .failed(String(localized: "This build has no update source.", bundle: .app))
+            state = .checkFailed(String(localized: "This build has no update source.", bundle: .app))
             return
         }
         state = .checking
@@ -177,14 +206,16 @@ final class Updater {
                 let newest = try ReleaseFeed.newest(in: data, includePrereleases: Versions.isPrerelease(current))
                 guard !Task.isCancelled else { return }
                 if let newest, Versions.isNewer(newest.version, than: current) {
-                    state = .available(newest)
+                    justFound = true
+                    pending = newest
+                    state = .idle
                 } else {
                     pending = nil
                     state = .upToDate
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                state = .failed((error as? UpdateError ?? .noAnswer).localizedDescription)
+                state = .checkFailed((error as? UpdateError ?? .noAnswer).localizedDescription)
             }
         }
     }
@@ -215,7 +246,7 @@ final class Updater {
             state = .idle
         case .waiting, .downloading:
             cancel()
-        case .upToDate, .failed:
+        case .upToDate, .checkFailed, .failed:
             state = .idle
         case .idle, .installing:
             break

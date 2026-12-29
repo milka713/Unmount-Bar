@@ -150,13 +150,13 @@ struct MountUITests {
         let menu = DriveMenu(drive: makeUnmountedDrive(encrypted: true), coordinator: control,
                              scan: { script.next($0, nil) }, interval: .milliseconds(20))
         menu.menu.open()
-        #expect(menu.menu.titles == ["Eject “Photos”", "—", "Volumes", "Mount “Photos”"])
+        #expect(menu.menu.titles == ["Eject “Photos”", "Mount “Photos”"])
         #expect(await until { menu.blockers == [] }, "nothing mounted: nothing to scan")
         #expect(script.calls.isEmpty)
-        let mount = menu.menu.items[3] as? RowItem<ActionRowView>
-        #expect(mount?.row.toolTip == "Encrypted: asks for its password")
+        let mount = menu.menu.items[1] as? RowItem<ActionRowView>
+        #expect(mount?.row.iconKey == "mount")
         mount?.row.click(at: .zero)
-        #expect(control.mounted == ["disk4s1"])
+        #expect(control.mountedDrives == ["disk4"])
         menu.menu.close()
     }
 
@@ -166,22 +166,49 @@ struct MountUITests {
         let menu = DriveMenu(drive: drive, coordinator: control, scan: { _ in [] })
         menu.menu.open()
         defer { menu.menu.close() }
-        #expect(menu.menu.titles.prefix(6) == ["Eject “Photos, Photos 2”", "Unmount “Photos, Photos 2”", "—",
-                                               "Volumes", "Photos", "Mount “Photos 2”"])
+        // The whole disk: mount what isn't mounted. Each volume: its own buttons.
+        #expect(menu.menu.titles.prefix(6) == ["Eject “Photos, Photos 2”", "Mount “Photos, Photos 2”", "—",
+                                               "Volumes", "Photos", "Photos 2"])
         #expect(menu.menu.titles.contains("In Use By"))
-        let mount = menu.menu.items[5] as? RowItem<ActionRowView>
-        #expect(mount?.row.toolTip == nil)
+        let mounted = menu.menu.items[4] as? RowItem<VolumeRowView>
+        let unmounted = menu.menu.items[5] as? RowItem<VolumeRowView>
+        for row in [mounted?.row, unmounted?.row] {
+            row?.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: VolumeRowView.height)
+            row?.layoutSubtreeIfNeeded()
+        }
+        #expect(mounted.map { !$0.row.mountArea.intersects($0.row.finderArea) } == true, "two separate buttons")
+        #expect(mounted?.row.finderButton.isHidden == false)
+        #expect(mounted?.row.mountButton.image?.accessibilityDescription == "Unmount")
+        #expect(unmounted?.row.finderButton.isHidden == true)
+        #expect(unmounted?.row.mountButton.image?.accessibilityDescription == "Mount")
+        #expect(unmounted?.row.subtitle.stringValue == "Not mounted")
+        // A click on a row's name does nothing; its buttons act.
+        unmounted?.row.click(at: NSPoint(x: 60, y: 17))
+        #expect(control.mounted.isEmpty)
+        unmounted?.row.click(at: NSPoint(x: unmounted!.row.mountArea.midX, y: 17))
+        #expect(control.mounted == ["disk4s2"])
+        mounted?.row.click(at: NSPoint(x: mounted!.row.mountArea.midX, y: 17))
+        #expect(control.unmountedVolumes == ["disk4s1"])
+        #expect(mounted?.row.accessibilityPerformPress() == true)
+        #expect(control.unmountedVolumes == ["disk4s1", "disk4s1"])
+        #expect(unmounted?.row.accessibilityPerformPress() == true)
+        #expect(control.mounted == ["disk4s2", "disk4s2"])
 
-        // While it mounts, the rows wait.
+        // While it mounts, the rows wait, the same rows.
         menu.update(drive: drive, activity: .mounting)
         #expect(menu.menu.titles.first == "Mounting…")
-        let waiting = menu.menu.items.first { $0.title == "Mount “Photos 2”" } as? RowItem<ActionRowView>
-        #expect(waiting === mount, "the same row, not a new one: the menu stays open")
+        let waiting = menu.menu.items.first { $0.title == "Photos 2" } as? RowItem<VolumeRowView>
+        #expect(waiting === unmounted, "the same row, not a new one: the menu stays open")
         #expect(waiting?.row.isEnabled == false)
-        waiting?.row.click(at: .zero)
-        #expect(control.mounted.isEmpty, "nothing twice while busy")
         #expect(waiting?.row.accessibilityPerformPress() == false)
-        #expect(control.mounted.isEmpty)
+        waiting?.row.click(at: NSPoint(x: waiting!.row.mountArea.midX, y: 17))
+        #expect(control.mounted.count == 2, "nothing more while busy")
+
+        // Mounted now: the same row, with Finder and unmount.
+        menu.update(drive: makeDrive(volumes: 2), activity: nil)
+        #expect(menu.menu.items.first { $0.title == "Photos 2" } === unmounted)
+        #expect(unmounted?.row.finderButton.isHidden == false)
+        #expect(menu.menu.titles[1] == "Unmount “Photos, Photos 2”")
     }
 
     @Test func clickedRowsStayInTheOpenMenu() {
@@ -204,7 +231,8 @@ struct MountUITests {
         // Unmounted: the eject row is still the same; Mount takes Unmount's place.
         menu.update(drive: makeUnmountedDrive(), activity: nil)
         #expect(menu.menu.items[0] === eject)
-        #expect(menu.menu.titles == ["Eject “Photos”", "—", "Volumes", "Mount “Photos”"])
+        #expect(menu.menu.titles == ["Eject “Photos”", "Mount “Photos”"])
+        #expect(menu.menu.items[1] === unmount, "the same row, now Mount")
         #expect(menu.menu.items.filter(\.isSeparatorItem).count <= separators)
         #expect((eject as? RowItem<ActionRowView>)?.row.isEnabled == true)
 
@@ -244,6 +272,7 @@ struct MountUITests {
         let row = DriveRowView(drive: makeUnmountedDrive(encrypted: true))
         row.onEject = { control.eject(row.drive) }
         row.onMount = { control.mount(row.drive) }
+        row.onUnmount = { control.unmount(row.drive) }
         row.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: DriveRowView.height)
         row.layoutSubtreeIfNeeded()
         #expect(!row.mountButton.isHidden)
@@ -257,23 +286,70 @@ struct MountUITests {
         row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
         #expect(control.ejected == ["disk4"])
 
-        // Busy: no mount button.
+        #expect(!row.lockBadge.isHidden, "encrypted: the lock, as a mark only")
+        #expect(row.lockBadge.image?.accessibilityDescription == "Encrypted")
+
+        // Busy: no button.
         row.update(drive: makeUnmountedDrive(), activity: .mounting)
         #expect(row.mountButton.isHidden)
         row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
         #expect(control.mountedDrives == ["disk4"])
 
-        // Mounted: the name in full colour, no mount button.
+        // Mounted: the name in full colour, the same place now unmounts.
         row.update(drive: makeDrive(), activity: nil)
-        #expect(row.mountButton.isHidden)
+        #expect(!row.mountButton.isHidden)
+        #expect(row.mountButton.image?.accessibilityDescription == "Unmount")
+        #expect(row.lockBadge.isHidden)
         #expect(!row.isDimmed)
         #expect(row.title.textColor != .tertiaryLabelColor)
         row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
         #expect(control.mountedDrives == ["disk4"])
+        #expect(control.unmounted == ["disk4"])
 
-        // A network share is never offered a mount.
+        // A network share is never offered either.
         let share = DriveRowView(drive: makeDrive(kind: .network))
         #expect(!share.canMount)
+        #expect(!share.canUnmount)
+        #expect(share.mountButton.isHidden)
+    }
+
+    @Test func clickOnTheDriveOpensItInFinder() {
+        var opened: [Bool] = []
+        var option = false
+        let row = DriveRowView(drive: makeDrive())
+        row.onOpen = { opened.append($0) }
+        row.onEject = { Issue.record("not the eject button") }
+        row.onUnmount = { Issue.record("not the unmount button") }
+        row.optionHeld = { option }
+        row.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: DriveRowView.height)
+        row.layoutSubtreeIfNeeded()
+        row.click(at: NSPoint(x: 60, y: 20))
+        option = true
+        row.click(at: NSPoint(x: 60, y: 20))
+        #expect(opened == [false, true], "a click opens it; with Option, Get Info")
+
+        // Not mounted: nothing to open, nothing happens.
+        let grey = DriveRowView(drive: makeUnmountedDrive())
+        grey.onOpen = { _ in Issue.record("nothing to open") }
+        grey.frame = row.frame
+        grey.layoutSubtreeIfNeeded()
+        grey.click(at: NSPoint(x: 60, y: 20))
+
+        // A share without the unmount button: its place opens it too.
+        let share = DriveRowView(drive: makeDrive(kind: .network))
+        var shared = 0
+        share.onOpen = { _ in shared += 1 }
+        share.frame = row.frame
+        share.layoutSubtreeIfNeeded()
+        share.click(at: NSPoint(x: share.mountArea.midX, y: 20))
+        #expect(shared == 1)
+    }
+
+    @Test func getInfoPassesPathsAsArguments() {
+        let args = Finder.infoArguments(["/Volumes/A \"quoted\"", "/Volumes/B"])
+        #expect(args.suffix(2) == ["/Volumes/A \"quoted\"", "/Volumes/B"])
+        #expect(!args.dropLast(2).joined().contains("/Volumes"), "never inside the script")
+        #expect(args.dropLast(2).enumerated().allSatisfy { $0.offset % 2 == 1 || $0.element == "-e" })
     }
 
     // MARK: Rows and the status menu

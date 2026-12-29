@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "Unmount Bar";
 "NSHumanReadableCopyright" = "© 2026 milka713. Лицензия MIT.";
+"NSAppleEventsUsageDescription" = "Unmount Bar запрашивает у macOS пароль администратора, чтобы завершать системные процессы, которые держат диск, и просит Finder показать окно «Свойства» диска.";

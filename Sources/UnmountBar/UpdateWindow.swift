@@ -25,21 +25,9 @@ struct UpdateView: View {
     @ViewBuilder
     private var content: some View {
         switch updater.state {
-        case .idle, .checking:
-            heading(String(localized: "Checking for Updates…", bundle: .app))
-            ProgressView().progressViewStyle(.linear)
-            buttons {
-                Button(String(localized: "Cancel", bundle: .app)) { updater.dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-
-        case .upToDate:
-            heading(String(localized: "Unmount Bar is up to date", bundle: .app))
-            detail(String(localized: "Version \(updater.currentVersion) is the newest version.", bundle: .app))
-            buttons {
-                Button(String(localized: "OK", bundle: .app)) { updater.dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
+        case .idle, .checking, .upToDate, .checkFailed:
+            // Shown in the menu, not here.
+            EmptyView()
 
         case .available(let release):
             heading(String(localized: "A new version of Unmount Bar is available", bundle: .app))

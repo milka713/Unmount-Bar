@@ -84,7 +84,6 @@
 "Unmount “%@”" = "Размонтировать «%@»";
 "The disk stays connected and can be mounted again." = "Диск останется подключённым, его можно будет снова смонтировать.";
 "Mount “%@”" = "Смонтировать «%@»";
-"Encrypted: asks for its password" = "Зашифрован: попросит пароль";
 "Mount" = "Смонтировать";
 "Mounting…" = "Монтирование…";
 "Unmounting…" = "Размонтирование…";
@@ -106,12 +105,10 @@
 /* Updates */
 "Check for Updates…" = "Проверить обновления…";
 "Checking for Updates…" = "Проверка обновлений…";
-"Update to %@…" = "Обновить до %@…";
 "Updating to %@…" = "Обновление до %@…";
 "Updating to %@" = "Обновление до %@";
 "Unmount Bar Update" = "Обновление Unmount Bar";
 "Unmount Bar is up to date" = "Установлена последняя версия Unmount Bar";
-"Version %@ is the newest version." = "Версия %@ — самая новая.";
 "A new version of Unmount Bar is available" = "Доступна новая версия Unmount Bar";
 "Unmount Bar %@ is available. You have %@." = "Доступна версия Unmount Bar %@. У вас установлена %@.";
 "You skipped this version earlier." = "Ранее вы пропустили эту версию.";
@@ -131,3 +128,9 @@
 "The download doesn’t contain Unmount Bar." = "В загруженном файле нет Unmount Bar.";
 "The new version’s signature isn’t valid." = "Подпись новой версии недействительна.";
 "Unmount Bar can’t replace itself in %@. Download the new version from GitHub instead." = "Unmount Bar не может заменить себя в папке %@. Скачайте новую версию с GitHub.";
+"Unmount" = "Размонтировать";
+"Unmount (keep connected)" = "Размонтировать (оставить подключённым)";
+"Encrypted" = "Зашифрован";
+"Couldn’t check for updates" = "Не удалось проверить обновления";
+"%@ is available" = "Доступна %@";
+"Update…" = "Обновить…";

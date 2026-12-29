@@ -143,9 +143,12 @@ struct StatusMenuTests {
     }
 
     final class FakeUpdates: UpdateControl {
-        var menuItem: UpdateMenuItem = .check
+        var menuItem: UpdateMenuItem = .check { didSet { onChange?() } }
+        var onChange: (@MainActor () -> Void)?
         var clicks = 0
+        var closes = 0
         func menuClicked() { clicks += 1 }
+        func menuClosed() { closes += 1 }
     }
 
     @Test func updateItem() {
@@ -156,18 +159,32 @@ struct StatusMenuTests {
         defer { status.remove() }
         status.menu.open()
         #expect(status.menu.titles.suffix(4) == ["Open at Login", "Check for Updates…", "About Unmount Bar", "Quit Unmount Bar"])
-        #expect(status.updateItem?.image == nil)
-        status.menu.click("Check for Updates…")
+        // A row of its own: clicking it keeps the menu open.
+        status.updateItem?.row.click(at: .zero)
         #expect(updates.clicks == 1)
-        status.menu.close()
-        for (item, title) in [(UpdateMenuItem.checking, "Checking for Updates…"), (.update("0.3.0"), "Update to 0.3.0…"),
+        // It follows the updater while the menu is open.
+        for (item, title) in [(UpdateMenuItem.checking, "Checking for Updates…"),
+                              (.upToDate, "Unmount Bar is up to date"),
+                              (.checkFailed("No network"), "Couldn’t check for updates"),
+                              (.update("0.3.0"), "0.3.0 is available"),
                               (.updating("0.3.0"), "Updating to 0.3.0…"), (.check, "Check for Updates…")] {
             updates.menuItem = item
-            status.menu.open()
             #expect(status.updateItem?.title == title)
-            #expect((status.updateItem?.image != nil) == title.contains("0.3.0"))
-            status.menu.close()
+            #expect(status.updateItem?.row.title.stringValue == title)
         }
+        updates.menuItem = .update("0.3.0")
+        #expect(status.updateItem?.row.updateButton.isHidden == false, "a small button in the accent colour")
+        #expect(status.updateItem?.row.icon.contentTintColor == .controlAccentColor)
+        status.updateItem?.row.click(at: .zero)
+        #expect(updates.clicks == 2, "it opens the offer")
+        updates.menuItem = .checking
+        #expect(status.updateItem?.row.updateButton.isHidden == true)
+        #expect(status.updateItem?.row.isEnabled == false, "nothing to click while checking")
+        updates.menuItem = .checkFailed("No network")
+        #expect(status.updateItem?.row.toolTip == "No network")
+        updates.menuItem = .check
+        status.menu.close()
+        #expect(updates.closes == 1, "the result is reset when the menu closes")
         // Without an update source, no item at all.
         let (plain, _) = make()
         defer { plain.remove() }
@@ -409,7 +426,8 @@ struct DriveMenuTests {
         let menu = DriveMenu(drive: makeDrive(volumes: 2), coordinator: FakeControl(), scan: { _ in [] })
         menu.menu.delegate?.menuNeedsUpdate?(menu.menu)
         #expect(menu.menu.titles == ["Eject “Photos, Photos 2”", "Unmount “Photos, Photos 2”", "—", "Volumes", "Photos", "Photos 2", "—", "In Use By", "Checking…"])
-        #expect(menu.menu.item(titled: "Photos 2")?.subtitleText == Presentation.capacity(total: 2_000_000_000_000, available: 1_000_000_000_000))
+        let row = (menu.menu.item(titled: "Photos 2") as? RowItem<VolumeRowView>)?.row
+        #expect(row?.subtitle.stringValue == Presentation.capacity(total: 2_000_000_000_000, available: 1_000_000_000_000))
     }
 
     @Test func liveScanWhileOpen() async {

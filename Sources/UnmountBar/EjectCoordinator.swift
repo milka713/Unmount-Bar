@@ -82,6 +82,12 @@ final class EjectCoordinator: EjectControl {
     func eject(_ drive: Drive) { start(drive) }
     func unmount(_ drive: Drive) { start(drive, action: .unmount) }
 
+    /// One volume unmounted, the rest of the drive left as it is.
+    func unmount(_ volume: VolumeInfo, of drive: Drive) {
+        start(Drive(id: drive.id, model: drive.model, kind: drive.kind, isEjectable: drive.isEjectable,
+                    volumes: [volume]), action: .unmount)
+    }
+
     /// Starts the drive's eject (or unmount) unless something is already
     /// being done to it; the task ends with it.
     @discardableResult

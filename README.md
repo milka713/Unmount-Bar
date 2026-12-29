@@ -20,10 +20,10 @@ Status: alpha. Tested on disk images and a USB flash drive.
 
   Force quit (SIGKILL) and a forced unmount are available as separate, explicit choices, each with a warning.
 - For APFS disks, the physical device is ejected along with the APFS container.
-- **Unmount** in a disk's submenu unmounts its volumes and leaves the device connected. The disk stays in the list with its name and icon greyed out and marked "Not mounted". A mount button appears in its row next to the eject button, and single volumes can also be mounted from the submenu, without unplugging anything. The same dialogs as for ejecting appear if something is using the disk.
+- **Unmount** (the outlined eject symbol left of the eject button, or the submenu) unmounts a disk's volumes and leaves the device connected. The disk stays in the list with its name and icon greyed out and marked "Not mounted", and the same button, now upside down, mounts it again. With several volumes, the submenu has unmount and mount buttons for each, and Show in Finder for each mounted one. The same dialogs as for ejecting appear if something is using the disk. A lock after a name only marks an encrypted disk or volume.
 - Encrypted APFS volumes: macOS locks such a volume every time it is unmounted, so mounting it again asks for its password. A wrong password asks again. The password goes to Apple's `diskutil` on its standard input, never on the command line, and isn't stored anywhere.
 - Eject All asks for confirmation and ejects the disks one at a time.
-- **Check for Updates…** in the menu looks for a newer release on GitHub, only when you click it; the app never checks by itself. A small window offers the new version (Install Update, Skip This Version, Later), downloads it with a progress bar and installs it; the app then reopens. The update waits until no disk is being ejected, unmounted or mounted, and while the new version is put in place nothing new starts.
+- **Check for Updates…** in the menu looks for a newer release on GitHub, only when you click it; the app never checks by itself. The check runs in the menu, which stays open, and shows its result there: up to date, the error, or the new version with a small **Update…** button. That button opens a small window that offers the new version (Install Update, Skip This Version, Later), downloads it with a progress bar and installs it; the app then reopens. The update waits until no disk is being ejected, unmounted or mounted, and while the new version is put in place nothing new starts.
 - Uses the standard macOS menu and alerts, so the look follows the system version (Liquid Glass on macOS 26 and later).
 - No background polling. Processes are looked up only while a disk's submenu or the dialog is open. The app doesn't read from the disks, so it won't wake a sleeping drive.
 
@@ -67,8 +67,9 @@ shasum -a 256 -c UnmountBar-<version>.dmg.sha256
 ## Usage
 
 - Click the menu bar icon to see the disks. Click the eject button at the end of a disk's row to eject it.
+- Click a disk's row to open it in Finder; Option-click shows Finder's Get Info window. The first time, macOS asks whether Unmount Bar may control Finder: Get Info has no other public interface.
 - Hover over a disk to see the processes using it. Clicking a process quits only that process.
-- In the same submenu, **Unmount** keeps the disk connected. A greyed-out disk isn't mounted: the button left of eject mounts it again. The eject button always ejects the device completely.
+- The button left of eject unmounts the disk and keeps it connected. A greyed-out disk isn't mounted: the same button mounts it again. The eject button always ejects the device completely.
 - **Eject All…** (⌘E) ejects all disks after confirmation.
 - Ending processes owned by root (Spotlight, Time Machine) requires an administrator password, which macOS asks for once.
 
@@ -83,7 +84,7 @@ shasum -a 256 -c UnmountBar-<version>.dmg.sha256
 | Unmount and mount | Unmount: the same per-volume unmount as for ejecting, without `DADiskEject`. Mount: `DADiskMount`. A locked encrypted APFS volume refuses the mount (DiskArbitration status `0xC04D`, `ENOLCK`); there is no public API that takes a password, so the app runs `diskutil apfs unlockVolume <volume> -stdinpassphrase -nomount`, then `DADiskMount`. |
 | Updates | The GitHub releases API, asked only on Check for Updates. The newest release with a `UnmountBar-<version>.dmg` and its `.sha256` is offered (pre-releases only to someone running one). The image is downloaded with URLSession into a temporary folder on the app's volume, its SHA-256 checked, mounted hidden and read-only, and the app copied out of it; the copy must have the same bundle identifier and pass `codesign --verify --strict`. Then the app is replaced with `FileManager.replaceItemAt`, one atomic swap, and reopened. Cancelling, a failure or quitting at any point before the swap changes nothing and deletes what was downloaded. |
 | Ending processes | `NSRunningApplication.terminate()` for apps, `tmutil stopbackup` for Time Machine, SIGTERM (SIGHUP for shells) for others. Root processes are signalled through the macOS administrator prompt. |
-| UI | `NSStatusItem` with an `NSMenu`, which gives the system highlight, menu placement and behaviour over full-screen apps and across Spaces. Disk rows are menu items with custom views, so clicking eject doesn't close the menu. Dialogs are `NSAlert` with a SwiftUI accessory view. |
+| UI | `NSStatusItem` with an `NSMenu`, which gives the system highlight, menu placement and behaviour over full-screen apps and across Spaces. Disk rows are menu items with custom views, so clicking eject doesn't close the menu. Get Info is asked of Finder with `osascript`, the paths passed as arguments. Dialogs are `NSAlert` with a SwiftUI accessory view. |
 
 Source layout:
 
@@ -128,9 +129,9 @@ DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
 Releases are currently built on a Mac and uploaded manually:
 
 ```sh
-WL_VERSION=0.2.0-alpha scripts/build-app.sh
+WL_VERSION=0.2.1-alpha scripts/build-app.sh
 DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
-gh release create v0.2.0-alpha build/release/* --prerelease --title "Unmount Bar 0.2.0-alpha" --notes-file CHANGELOG.md
+gh release create v0.2.1-alpha build/release/* --prerelease --title "Unmount Bar 0.2.1-alpha" --notes-file CHANGELOG.md
 ```
 
 With `WL_SIGN_IDENTITY` set to a Developer ID Application identity, the app is signed with the hardened runtime. With `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` (an App Store Connect API key), the disk image is also notarized and stapled.

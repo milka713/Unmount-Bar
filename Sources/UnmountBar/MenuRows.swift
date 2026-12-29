@@ -13,6 +13,9 @@ class MenuRowView: NSView {
     /// Leading inset of a row's content, as the system's items have it.
     static let inset: CGFloat = 14
     static let width: CGFloat = 300
+    /// From one icon button's centre to the next, as a pair of toolbar
+    /// buttons sit: close, but each still easy to hit.
+    static let buttonSpacing: CGFloat = 24
 
     private let selection = NSVisualEffectView()
     private(set) var isHighlighted = false
@@ -60,6 +63,10 @@ class MenuRowView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         frame.contains(point) ? self : nil
     }
+
+    /// The row keeps the press to itself: given to the menu, a press on an
+    /// item with a submenu closes that submenu.
+    override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
         guard isEnabled else { return }
@@ -127,13 +134,22 @@ final class DriveRowView: MenuRowView {
     var onEject: (@MainActor () -> Void)?
     /// Mounts the drive's volumes that are not mounted.
     var onMount: (@MainActor () -> Void)?
+    /// Unmounts its volumes, leaving it connected.
+    var onUnmount: (@MainActor () -> Void)?
+    /// A click on the rest of the row: opens the drive in Finder, or with
+    /// Option held (true) shows its Get Info window.
+    var onOpen: (@MainActor (_ info: Bool) -> Void)?
+    /// Whether Option is held; a test sets it.
+    var optionHeld: @MainActor () -> Bool = { NSEvent.modifierFlags.contains(.option) }
 
     let icon = NSImageView()
     let title = MenuRowView.label(.menuFont(ofSize: 0))
     let subtitle = MenuRowView.label(.menuFont(ofSize: NSFont.smallSystemFontSize))
     let ejectButton = NSImageView()
-    /// Shown while some volume is not mounted, before the eject button.
+    /// Before the eject button: unmount, or mount once some volume isn't.
     let mountButton = NSImageView()
+    /// After the name: the drive has an encrypted volume.
+    let lockBadge = NSImageView()
     let spinner = NSProgressIndicator()
     private let chevron = NSImageView()
 
@@ -147,8 +163,10 @@ final class DriveRowView: MenuRowView {
         ejectButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         ejectButton.toolTip = String(localized: "Eject", bundle: .app)
         mountButton.translatesAutoresizingMaskIntoConstraints = false
-        mountButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        mountButton.toolTip = String(localized: "Mount", bundle: .app)
+        lockBadge.translatesAutoresizingMaskIntoConstraints = false
+        lockBadge.image = Symbols.lock
+        lockBadge.toolTip = String(localized: "Encrypted", bundle: .app)
+        lockBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -157,7 +175,11 @@ final class DriveRowView: MenuRowView {
         chevron.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         chevron.translatesAutoresizingMaskIntoConstraints = false
 
-        let text = NSStackView(views: [title, subtitle])
+        let name = NSStackView(views: [title, lockBadge])
+        name.orientation = .horizontal
+        name.spacing = 4
+        name.alignment = .centerY
+        let text = NSStackView(views: [name, subtitle])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
@@ -174,7 +196,7 @@ final class DriveRowView: MenuRowView {
             text.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
             text.trailingAnchor.constraint(lessThanOrEqualTo: mountButton.leadingAnchor, constant: -8),
             mountButton.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
-            mountButton.centerXAnchor.constraint(equalTo: ejectButton.centerXAnchor, constant: -34),
+            mountButton.centerXAnchor.constraint(equalTo: ejectButton.centerXAnchor, constant: -Self.buttonSpacing),
             mountButton.widthAnchor.constraint(equalToConstant: 20),
             mountButton.heightAnchor.constraint(equalToConstant: 20),
             ejectButton.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
@@ -222,7 +244,7 @@ final class DriveRowView: MenuRowView {
         case .idle:
             subtitle.stringValue = Presentation.details(drive)
             ejectButton.isHidden = false
-            ejectButton.image = NSImage(systemSymbolName: "eject.fill", accessibilityDescription: String(localized: "Eject", bundle: .app))
+            ejectButton.image = Symbols.eject
             spinner.stopAnimation(nil)
         case .ejecting:
             subtitle.stringValue = activity.text
@@ -234,10 +256,11 @@ final class DriveRowView: MenuRowView {
             ejectButton.isHidden = false
             spinner.stopAnimation(nil)
         }
-        mountButton.isHidden = !canMount
-        let locked = drive.unmountedVolumes.contains(where: \.isEncrypted)
-        mountButton.image = NSImage(systemSymbolName: locked ? "lock.circle" : "arrow.up.circle",
-                                    accessibilityDescription: String(localized: "Mount", bundle: .app))
+        mountButton.isHidden = !(canMount || canUnmount)
+        mountButton.image = canMount ? Symbols.mount : Symbols.unmount
+        mountButton.toolTip = canMount ? String(localized: "Mount", bundle: .app)
+                                       : String(localized: "Unmount (keep connected)", bundle: .app)
+        lockBadge.isHidden = !drive.volumes.contains(where: \.isEncrypted)
         icon.image = Presentation.driveImage(drive, busy: state == .ejecting)
         // Not mounted: shown dimmer, as Finder shows an unavailable item.
         icon.alphaValue = isDimmed ? 0.45 : 1
@@ -254,20 +277,25 @@ final class DriveRowView: MenuRowView {
         ejectButton.contentTintColor = state == .ejected ? .systemGreen
             : isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
         mountButton.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
+        lockBadge.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .tertiaryLabelColor
     }
+
+    /// Mounted, a local disk, nothing else going on.
+    var canUnmount: Bool { state == .idle && drive.kind != .network && drive.isMounted }
 
     /// Some volume is not mounted and nothing else is going on.
     var canMount: Bool { state == .idle && drive.kind != .network && !drive.unmountedVolumes.isEmpty }
 
     var mountArea: NSRect {
-        let center = mountButton.frame.midX
-        return NSRect(x: center - 15, y: 0, width: 30, height: bounds.height)
+        let half = Self.buttonSpacing / 2
+        return NSRect(x: mountButton.frame.midX - half, y: 0, width: Self.buttonSpacing, height: bounds.height)
     }
 
     /// The eject button takes the end of the row, a finger's width.
     var ejectArea: NSRect {
+        // Up to halfway to the mount button, so the two never overlap.
         let center = ejectButton.frame.midX
-        return NSRect(x: center - 18, y: 0, width: 36, height: bounds.height)
+        return NSRect(x: center - Self.buttonSpacing / 2, y: 0, width: Self.buttonSpacing / 2 + 18, height: bounds.height)
     }
 
     /// VoiceOver's press ejects, as the button would.
@@ -280,8 +308,12 @@ final class DriveRowView: MenuRowView {
     override func click(at point: NSPoint) {
         guard state == .idle else { return }
         layoutSubtreeIfNeeded()
-        if ejectArea.contains(point) { onEject?() }
-        else if canMount, mountArea.contains(point) { onMount?() }
+        if !ejectButton.isHidden, ejectArea.contains(point) { onEject?() }
+        else if !mountButton.isHidden, mountArea.contains(point) {
+            if canMount { onMount?() } else if canUnmount { onUnmount?() }
+        }
+        // Not mounted: nothing to open, and the submenu stays.
+        else if !drive.mountPaths.isEmpty { onOpen?(optionHeld()) }
     }
 }
 
@@ -290,14 +322,20 @@ final class DriveRowView: MenuRowView {
 final class ActionRowView: MenuRowView {
     let icon = NSImageView()
     let title = MenuRowView.label(.menuFont(ofSize: 0))
+    /// Which picture the icon shows, to change it only when it changes.
+    private var imageKey = ""
 
-    init(_ text: String, symbol: String, action: @escaping @MainActor () -> Void) {
+    convenience init(_ text: String, symbol: String, action: @escaping @MainActor () -> Void) {
+        self.init(text, image: Symbols.symbol(symbol, nil), key: symbol, action: action)
+    }
+
+    init(_ text: String, image: NSImage, key: String, action: @escaping @MainActor () -> Void) {
         super.init(height: 22)
         self.action = action
         title.stringValue = text
         setAccessibilityLabel(text)
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)
-        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.image = image
+        imageKey = key
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         addSubview(title)
@@ -314,11 +352,17 @@ final class ActionRowView: MenuRowView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func setTitle(_ text: String, symbol: String) {
-        guard title.stringValue != text || icon.image?.accessibilityDescription != symbol else { return }
-        title.stringValue = text
-        setAccessibilityLabel(text)
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)
+    var iconKey: String { imageKey }
+
+    func setTitle(_ text: String, image: NSImage, key: String) {
+        if title.stringValue != text {
+            title.stringValue = text
+            setAccessibilityLabel(text)
+        }
+        if imageKey != key {
+            imageKey = key
+            icon.image = image
+        }
     }
 
     override var isEnabled: Bool { didSet { highlightChanged() } }
@@ -326,6 +370,213 @@ final class ActionRowView: MenuRowView {
     override func highlightChanged() {
         title.textColor = textColor
         icon.contentTintColor = textColor
+    }
+}
+
+/// A volume in a drive's submenu: its name and space, a lock if it is
+/// encrypted, and at the end its own buttons: Show in Finder and unmount
+/// (or mount). A click elsewhere in the row does nothing, and the submenu
+/// stays open.
+@MainActor
+final class VolumeRowView: MenuRowView {
+    static let height: CGFloat = 34
+
+    private(set) var volume: VolumeInfo
+    var onMount: (@MainActor () -> Void)?
+    var onUnmount: (@MainActor () -> Void)?
+    var onShow: (@MainActor () -> Void)?
+
+    let icon = NSImageView()
+    let title = MenuRowView.label(.menuFont(ofSize: 0))
+    let subtitle = MenuRowView.label(.menuFont(ofSize: NSFont.smallSystemFontSize))
+    let lockBadge = NSImageView()
+    let finderButton = NSImageView()
+    let mountButton = NSImageView()
+
+    init(volume: VolumeInfo) {
+        self.volume = volume
+        super.init(height: Self.height)
+        icon.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        lockBadge.image = Symbols.lock
+        lockBadge.toolTip = String(localized: "Encrypted", bundle: .app)
+        lockBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        finderButton.image = Symbols.symbol("folder", String(localized: "Show in Finder", bundle: .app))
+        finderButton.toolTip = String(localized: "Show in Finder", bundle: .app)
+        for v in [icon, lockBadge, finderButton, mountButton] { v.translatesAutoresizingMaskIntoConstraints = false }
+
+        let name = NSStackView(views: [title, lockBadge])
+        name.orientation = .horizontal
+        name.spacing = 4
+        name.alignment = .centerY
+        let text = NSStackView(views: [name, subtitle])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 0
+        text.translatesAutoresizingMaskIntoConstraints = false
+        for v in [icon, text, finderButton, mountButton] as [NSView] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: finderButton.leadingAnchor, constant: -8),
+            mountButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset - 2),
+            mountButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            mountButton.widthAnchor.constraint(equalToConstant: 20),
+            mountButton.heightAnchor.constraint(equalToConstant: 20),
+            finderButton.centerXAnchor.constraint(equalTo: mountButton.centerXAnchor, constant: -Self.buttonSpacing),
+            finderButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            finderButton.widthAnchor.constraint(equalToConstant: 20),
+            finderButton.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        show()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(volume: VolumeInfo, enabled: Bool) {
+        guard volume != self.volume || enabled != isEnabled else { return }
+        self.volume = volume
+        isEnabled = enabled
+        show()
+    }
+
+    override var isEnabled: Bool { didSet { highlightChanged() } }
+
+    private func show() {
+        title.stringValue = volume.name
+        setAccessibilityLabel(volume.name)
+        subtitle.stringValue = volume.isMounted
+            ? Presentation.capacity(total: volume.totalBytes, available: volume.availableBytes)
+            : String(localized: "Not mounted", bundle: .app)
+        lockBadge.isHidden = !volume.isEncrypted
+        finderButton.isHidden = !volume.isMounted
+        mountButton.image = volume.isMounted ? Symbols.unmount : Symbols.mount
+        mountButton.toolTip = volume.isMounted ? String(localized: "Unmount (keep connected)", bundle: .app)
+                                               : String(localized: "Mount", bundle: .app)
+        icon.alphaValue = volume.isMounted ? 1 : 0.45
+        highlightChanged()
+    }
+
+    override func highlightChanged() {
+        let dim = !volume.isMounted && !isHighlighted
+        title.textColor = dim ? .tertiaryLabelColor : textColor
+        subtitle.textColor = secondaryTextColor
+        icon.contentTintColor = textColor
+        for b in [finderButton, mountButton] {
+            b.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : isEnabled ? .secondaryLabelColor : .tertiaryLabelColor
+        }
+        lockBadge.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .tertiaryLabelColor
+    }
+
+    var mountArea: NSRect {
+        NSRect(x: mountButton.frame.midX - Self.buttonSpacing / 2, y: 0, width: Self.buttonSpacing / 2 + 18, height: bounds.height)
+    }
+    var finderArea: NSRect {
+        NSRect(x: finderButton.frame.midX - Self.buttonSpacing / 2, y: 0, width: Self.buttonSpacing, height: bounds.height)
+    }
+
+    override func click(at point: NSPoint) {
+        layoutSubtreeIfNeeded()
+        if mountArea.contains(point) {
+            if volume.isMounted { onUnmount?() } else { onMount?() }
+        } else if volume.isMounted, finderArea.contains(point) {
+            onShow?()
+        }
+    }
+
+    /// VoiceOver's press: mount or unmount, as the button at the end.
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        if volume.isMounted { onUnmount?() } else { onMount?() }
+        return true
+    }
+}
+
+/// Check for Updates, in the menu: the check runs with the menu open and
+/// its result shows in the row.
+@MainActor
+final class UpdateRowView: MenuRowView {
+    let icon = NSImageView()
+    let title = MenuRowView.label(.menuFont(ofSize: 0))
+    let spinner = NSProgressIndicator()
+    /// A new version found: a small button in the accent colour, as in a
+    /// settings pane. The whole row clicks the same.
+    let updateButton = NSButton(title: String(localized: "Update…", bundle: .app), target: nil, action: nil)
+    private(set) var item: UpdateMenuItem = .check
+
+    init() {
+        super.init(height: 26)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        updateButton.bezelStyle = .push
+        updateButton.controlSize = .small
+        updateButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        updateButton.bezelColor = .controlAccentColor
+        updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        updateButton.isHidden = true
+        for v in [icon, title, spinner, updateButton] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: spinner.leadingAnchor, constant: -6),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+            spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+            updateButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset + 4),
+            updateButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: updateButton.leadingAnchor, constant: -6),
+        ])
+        show(.check)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ item: UpdateMenuItem) {
+        self.item = item
+        let text: String, symbol: String
+        switch item {
+        case .check:
+            text = String(localized: "Check for Updates…", bundle: .app); symbol = "arrow.triangle.2.circlepath"
+        case .checking:
+            text = String(localized: "Checking for Updates…", bundle: .app); symbol = "arrow.triangle.2.circlepath"
+        case .upToDate:
+            text = String(localized: "Unmount Bar is up to date", bundle: .app); symbol = "checkmark.circle"
+        case .checkFailed:
+            text = String(localized: "Couldn’t check for updates", bundle: .app); symbol = "exclamationmark.triangle"
+        case .update(let version):
+            text = String(localized: "\(version) is available", bundle: .app); symbol = "arrow.down.circle.fill"
+        case .updating(let version):
+            text = String(localized: "Updating to \(version)…", bundle: .app); symbol = "arrow.down.circle"
+        }
+        title.stringValue = text
+        setAccessibilityLabel(text)
+        enclosingMenuItem?.title = text
+        icon.image = Symbols.symbol(symbol, nil)
+        if case .checkFailed(let message) = item { toolTip = message } else { toolTip = nil }
+        if item == .checking { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        if case .update = item { updateButton.isHidden = false } else { updateButton.isHidden = true }
+        // Only a result to read: no click while checking.
+        isEnabled = item != .checking
+        highlightChanged()
+    }
+
+    override func highlightChanged() {
+        title.textColor = textColor
+        switch (item, isHighlighted) {
+        case (_, true): icon.contentTintColor = textColor
+        case (.upToDate, _): icon.contentTintColor = .systemGreen
+        case (.update, _): icon.contentTintColor = .controlAccentColor
+        default: icon.contentTintColor = textColor
+        }
     }
 }
 
@@ -387,4 +638,36 @@ final class RowItem<Row: MenuRowView>: NSMenuItem {
     }
 
     required init(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The menu's symbols, the same size everywhere: eject, unmount, mount (the
+/// unmount symbol upside down) and the lock that marks an encrypted volume.
+@MainActor
+enum Symbols {
+    static let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+
+    static func symbol(_ name: String, _ description: String?) -> NSImage {
+        let base = NSImage(systemSymbolName: name, accessibilityDescription: description)!
+        return base.withSymbolConfiguration(configuration) ?? base
+    }
+
+    static var eject: NSImage { symbol("eject.fill", String(localized: "Eject", bundle: .app)) }
+    static var unmount: NSImage { symbol("eject", String(localized: "Unmount", bundle: .app)) }
+    /// Mounting puts back what unmounting took away: its symbol upside down.
+    static var mount: NSImage {
+        let base = symbol("eject", nil)
+        let image = NSImage(size: base.size, flipped: false) { rect in
+            let flip = NSAffineTransform()
+            flip.translateX(by: 0, yBy: rect.height)
+            flip.scaleX(by: 1, yBy: -1)
+            flip.concat()
+            base.draw(in: rect)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = String(localized: "Mount", bundle: .app)
+        return image
+    }
+    /// Not a button: says the volume is encrypted.
+    static var lock: NSImage { symbol("lock.fill", String(localized: "Encrypted", bundle: .app)) }
 }
