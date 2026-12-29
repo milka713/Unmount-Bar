@@ -97,38 +97,49 @@ final class EjectCoordinator: EjectControl {
         }
     }
 
-    func mount(_ volume: VolumeInfo, of drive: Drive) { startMount(volume, of: drive) }
+    func mount(_ volume: VolumeInfo, of drive: Drive) { startMount([volume], of: drive) }
+    func mount(_ drive: Drive) { startMount(drive.unmountedVolumes, of: drive) }
 
-    /// Mounts a volume; an encrypted one asks for its password, again after
-    /// a wrong one, until it mounts or the user cancels. True if it mounted.
+    /// Mounts the volumes one after another; an encrypted one asks for its
+    /// password, again after a wrong one, until it mounts or the user
+    /// cancels. True if every one mounted.
     @discardableResult
-    func startMount(_ volume: VolumeInfo, of drive: Drive) -> Task<Bool, Never>? {
-        guard activities[drive.id] == nil else { return nil }
+    func startMount(_ volumes: [VolumeInfo], of drive: Drive) -> Task<Bool, Never>? {
+        guard activities[drive.id] == nil, !volumes.isEmpty else { return nil }
         activities[drive.id] = .mounting
         onChange?()
         return Task {
-            var result = await mounter.mount(volume)
-            var error: String?
-            unlocking: while result == .needsPassword {
-                willAlert?()
-                guard let password = ui.askPassword(volume, error) else { break unlocking }
-                switch await mounter.unlock(volume, password: password) {
-                case .unlocked:
-                    result = await mounter.mount(volume)
-                    // Unlocked, yet it would not mount: not the password.
-                    if result == .needsPassword { result = .failed(status: -1, message: nil) }
-                case .failed(let message):
-                    error = message
+            var all = true
+            for volume in volumes {
+                let result = await mountOne(volume)
+                if case .failed(_, let message) = result {
+                    willAlert?()
+                    ui.showMountFailure(volume, message)
                 }
+                all = all && result == .mounted
             }
             activities[drive.id] = nil
             onChange?()
-            if case .failed(_, let message) = result {
-                willAlert?()
-                ui.showMountFailure(volume, message)
-            }
-            return result == .mounted
+            return all
         }
+    }
+
+    private func mountOne(_ volume: VolumeInfo) async -> MountResult {
+        var result = await mounter.mount(volume)
+        var error: String?
+        while result == .needsPassword {
+            willAlert?()
+            guard let password = ui.askPassword(volume, error) else { return .needsPassword }
+            switch await mounter.unlock(volume, password: password) {
+            case .unlocked:
+                result = await mounter.mount(volume)
+                // Unlocked, yet it would not mount: not the password.
+                if result == .needsPassword { result = .failed(status: -1, message: nil) }
+            case .failed(let message):
+                error = message
+            }
+        }
+        return result
     }
 
     func ejectAll(_ drives: [Drive]) { startAll(drives) }

@@ -125,11 +125,15 @@ final class DriveRowView: MenuRowView {
     /// What the row says while the drive is busy.
     private(set) var activity: DriveActivity = .ejecting
     var onEject: (@MainActor () -> Void)?
+    /// Mounts the drive's volumes that are not mounted.
+    var onMount: (@MainActor () -> Void)?
 
     let icon = NSImageView()
     let title = MenuRowView.label(.menuFont(ofSize: 0))
     let subtitle = MenuRowView.label(.menuFont(ofSize: NSFont.smallSystemFontSize))
     let ejectButton = NSImageView()
+    /// Shown while some volume is not mounted, before the eject button.
+    let mountButton = NSImageView()
     let spinner = NSProgressIndicator()
     private let chevron = NSImageView()
 
@@ -142,6 +146,9 @@ final class DriveRowView: MenuRowView {
         ejectButton.translatesAutoresizingMaskIntoConstraints = false
         ejectButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         ejectButton.toolTip = String(localized: "Eject", bundle: .app)
+        mountButton.translatesAutoresizingMaskIntoConstraints = false
+        mountButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        mountButton.toolTip = String(localized: "Mount", bundle: .app)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -155,7 +162,7 @@ final class DriveRowView: MenuRowView {
         text.alignment = .leading
         text.spacing = 1
         text.translatesAutoresizingMaskIntoConstraints = false
-        for v in [icon, text, ejectButton, spinner, chevron] as [NSView] { addSubview(v) }
+        for v in [icon, text, mountButton, ejectButton, spinner, chevron] as [NSView] { addSubview(v) }
 
         // Pinned to the top, so the row folds from the bottom.
         NSLayoutConstraint.activate([
@@ -165,7 +172,11 @@ final class DriveRowView: MenuRowView {
             icon.heightAnchor.constraint(equalToConstant: 26),
             text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             text.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
-            text.trailingAnchor.constraint(lessThanOrEqualTo: ejectButton.leadingAnchor, constant: -8),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: mountButton.leadingAnchor, constant: -8),
+            mountButton.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+            mountButton.centerXAnchor.constraint(equalTo: ejectButton.centerXAnchor, constant: -34),
+            mountButton.widthAnchor.constraint(equalToConstant: 20),
+            mountButton.heightAnchor.constraint(equalToConstant: 20),
             ejectButton.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
             ejectButton.centerXAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -20),
             ejectButton.widthAnchor.constraint(equalToConstant: 20),
@@ -223,18 +234,34 @@ final class DriveRowView: MenuRowView {
             ejectButton.isHidden = false
             spinner.stopAnimation(nil)
         }
+        mountButton.isHidden = !canMount
+        let locked = drive.unmountedVolumes.contains(where: \.isEncrypted)
+        mountButton.image = NSImage(systemSymbolName: locked ? "lock.circle" : "arrow.up.circle",
+                                    accessibilityDescription: String(localized: "Mount", bundle: .app))
         icon.image = Presentation.driveImage(drive, busy: state == .ejecting)
         // Not mounted: shown dimmer, as Finder shows an unavailable item.
-        icon.alphaValue = drive.isMounted || drive.volumes.isEmpty ? 1 : 0.55
+        icon.alphaValue = isDimmed ? 0.45 : 1
         highlightChanged()
     }
 
+    /// Not mounted: the name greyed out, as Finder greys what isn't there.
+    var isDimmed: Bool { !drive.isMounted && !drive.volumes.isEmpty && state != .ejected }
+
     override func highlightChanged() {
-        title.textColor = textColor
+        title.textColor = isDimmed && !isHighlighted ? .tertiaryLabelColor : textColor
         subtitle.textColor = secondaryTextColor
         chevron.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
         ejectButton.contentTintColor = state == .ejected ? .systemGreen
             : isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
+        mountButton.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
+    }
+
+    /// Some volume is not mounted and nothing else is going on.
+    var canMount: Bool { state == .idle && drive.kind != .network && !drive.unmountedVolumes.isEmpty }
+
+    var mountArea: NSRect {
+        let center = mountButton.frame.midX
+        return NSRect(x: center - 15, y: 0, width: 30, height: bounds.height)
     }
 
     /// The eject button takes the end of the row, a finger's width.
@@ -254,6 +281,7 @@ final class DriveRowView: MenuRowView {
         guard state == .idle else { return }
         layoutSubtreeIfNeeded()
         if ejectArea.contains(point) { onEject?() }
+        else if canMount, mountArea.contains(point) { onMount?() }
     }
 }
 
@@ -268,7 +296,7 @@ final class ActionRowView: MenuRowView {
         self.action = action
         title.stringValue = text
         setAccessibilityLabel(text)
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)
         icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
@@ -285,6 +313,15 @@ final class ActionRowView: MenuRowView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setTitle(_ text: String, symbol: String) {
+        guard title.stringValue != text || icon.image?.accessibilityDescription != symbol else { return }
+        title.stringValue = text
+        setAccessibilityLabel(text)
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)
+    }
+
+    override var isEnabled: Bool { didSet { highlightChanged() } }
 
     override func highlightChanged() {
         title.textColor = textColor

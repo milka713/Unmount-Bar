@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1-alpha (unreleased)
+
+- The menu no longer closes after Unmount or Mount in a disk's submenu: its rows are updated in place instead of being replaced while clicked.
+- An unmounted disk's name is greyed out along with its icon, and its row has a mount button next to the eject button. It mounts every volume of the disk, asking for passwords as needed.
+
 ## 0.2.0-alpha
 
 - Renamed from WhoLocks to Unmount Bar (app, bundle `io.github.milka713.UnmountBar`, repository).

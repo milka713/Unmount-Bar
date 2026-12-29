@@ -20,7 +20,7 @@ Status: alpha. Tested on disk images and a USB flash drive.
 
   Force quit (SIGKILL) and a forced unmount are available as separate, explicit choices, each with a warning.
 - For APFS disks, the physical device is ejected along with the APFS container.
-- **Unmount** in a disk's submenu unmounts its volumes and leaves the device connected. The disk stays in the list, dimmed, marked "Not mounted", and each of its volumes can be mounted again from the submenu without unplugging anything. The same dialogs as for ejecting appear if something is using the disk.
+- **Unmount** in a disk's submenu unmounts its volumes and leaves the device connected. The disk stays in the list with its name and icon greyed out and marked "Not mounted". A mount button appears in its row next to the eject button, and single volumes can also be mounted from the submenu, without unplugging anything. The same dialogs as for ejecting appear if something is using the disk.
 - Encrypted APFS volumes: macOS locks such a volume every time it is unmounted, so mounting it again asks for its password. A wrong password asks again. The password goes to Apple's `diskutil` on its standard input, never on the command line, and isn't stored anywhere.
 - Eject All asks for confirmation and ejects the disks one at a time.
 - Uses the standard macOS menu and alerts, so the look follows the system version (Liquid Glass on macOS 26 and later).
@@ -67,7 +67,7 @@ shasum -a 256 -c UnmountBar-<version>.dmg.sha256
 
 - Click the menu bar icon to see the disks. Click the eject button at the end of a disk's row to eject it.
 - Hover over a disk to see the processes using it. Clicking a process quits only that process.
-- In the same submenu, **Unmount** keeps the disk connected; **Mount "…"** mounts a volume again.
+- In the same submenu, **Unmount** keeps the disk connected. A greyed-out disk isn't mounted: the button left of eject mounts it again. The eject button always ejects the device completely.
 - **Eject All…** (⌘E) ejects all disks after confirmation.
 - Ending processes owned by root (Spotlight, Time Machine) requires an administrator password, which macOS asks for once.
 

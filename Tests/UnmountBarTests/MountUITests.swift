@@ -64,8 +64,8 @@ struct MountUITests {
         let drive = makeUnmountedDrive()
         var changes: [DriveActivity?] = []
         c.onChange = { changes.append(c.activity("disk4")) }
-        let task = c.startMount(drive.volumes[0], of: drive)
-        #expect(c.startMount(drive.volumes[0], of: drive) == nil, "one thing at a time per drive")
+        let task = c.startMount([drive.volumes[0]], of: drive)
+        #expect(c.startMount([drive.volumes[0]], of: drive) == nil, "one thing at a time per drive")
         #expect(c.start(drive) == nil)
         #expect(await task?.value == true)
         #expect(changes == [.mounting, nil])
@@ -84,7 +84,7 @@ struct MountUITests {
         var alerts = 0
         c.willAlert = { alerts += 1 }
         let drive = makeUnmountedDrive(encrypted: true)
-        #expect(await c.startMount(drive.volumes[0], of: drive)?.value == true)
+        #expect(await c.startMount([drive.volumes[0]], of: drive)?.value == true)
         #expect(mounter.passwords == ["bad", "good"])
         #expect(seen.passwordErrors == [nil, "Passphrase incorrect"])
         #expect(alerts == 2, "the menu closes before each prompt")
@@ -96,7 +96,7 @@ struct MountUITests {
         let mounter = ScriptedMounter(mount: [.needsPassword])
         let c = EjectCoordinator(services: ScriptedServices(eject: []), mounter: mounter, ui: ui(seen))
         let drive = makeUnmountedDrive(encrypted: true)
-        #expect(await c.startMount(drive.volumes[0], of: drive)?.value == false)
+        #expect(await c.startMount([drive.volumes[0]], of: drive)?.value == false)
         #expect(mounter.passwords.isEmpty)
         #expect(seen.mountFailures.isEmpty)
         #expect(!c.isBusy)
@@ -108,7 +108,7 @@ struct MountUITests {
         let mounter = ScriptedMounter(mount: [.needsPassword, .needsPassword], unlock: [.unlocked])
         let c = EjectCoordinator(services: ScriptedServices(eject: []), mounter: mounter, ui: ui(seen))
         let drive = makeUnmountedDrive(encrypted: true)
-        #expect(await c.startMount(drive.volumes[0], of: drive)?.value == false)
+        #expect(await c.startMount([drive.volumes[0]], of: drive)?.value == false)
         #expect(seen.mountFailures == [nil])
     }
 
@@ -176,9 +176,104 @@ struct MountUITests {
         menu.update(drive: drive, activity: .mounting)
         #expect(menu.menu.titles.first == "Mounting…")
         let waiting = menu.menu.items.first { $0.title == "Mount “Photos 2”" } as? RowItem<ActionRowView>
+        #expect(waiting === mount, "the same row, not a new one: the menu stays open")
         #expect(waiting?.row.isEnabled == false)
+        waiting?.row.click(at: .zero)
+        #expect(control.mounted.isEmpty, "nothing twice while busy")
         #expect(waiting?.row.accessibilityPerformPress() == false)
         #expect(control.mounted.isEmpty)
+    }
+
+    @Test func clickedRowsStayInTheOpenMenu() {
+        let control = FakeControl()
+        let menu = DriveMenu(drive: makeDrive(), coordinator: control, scan: { _ in [] })
+        menu.menu.open()
+        defer { menu.menu.close() }
+        let eject = menu.menu.items[0], unmount = menu.menu.items[1]
+        let separators = menu.menu.items.filter(\.isSeparatorItem).count
+        (unmount as? RowItem<ActionRowView>)?.row.click(at: .zero)
+        #expect(control.unmounted == ["disk4"])
+
+        // Unmounting: the rows stay, greyed out, under a status line.
+        menu.update(drive: makeDrive(), activity: .unmounting)
+        #expect(menu.menu.titles.prefix(3) == ["Unmounting…", "Eject “Photos”", "Unmount “Photos”"])
+        #expect(menu.menu.items[1] === eject)
+        #expect(menu.menu.items[2] === unmount)
+        #expect((unmount as? RowItem<ActionRowView>)?.row.isEnabled == false)
+
+        // Unmounted: the eject row is still the same; Mount takes Unmount's place.
+        menu.update(drive: makeUnmountedDrive(), activity: nil)
+        #expect(menu.menu.items[0] === eject)
+        #expect(menu.menu.titles == ["Eject “Photos”", "—", "Volumes", "Mount “Photos”"])
+        #expect(menu.menu.items.filter(\.isSeparatorItem).count <= separators)
+        #expect((eject as? RowItem<ActionRowView>)?.row.isEnabled == true)
+
+        // Mounted again: Unmount comes back.
+        menu.update(drive: makeDrive(), activity: nil)
+        #expect(menu.menu.items[0] === eject)
+        #expect(menu.menu.titles.prefix(2) == ["Eject “Photos”", "Unmount “Photos”"])
+    }
+
+    @Test func mountAllAtOnce() async {
+        let seen = Seen()
+        seen.passwords = ["good"]
+        let mounter = ScriptedMounter(mount: [.mounted, .needsPassword, .mounted], unlock: [.unlocked])
+        let c = EjectCoordinator(services: ScriptedServices(eject: []), mounter: mounter, ui: ui(seen))
+        let drive = makeUnmountedDrive(volumes: 3, unmounted: 2, encrypted: true)
+        #expect(drive.unmountedVolumes.count == 2)
+        #expect(c.startMount([], of: drive) == nil, "nothing to mount")
+        c.mount(drive)
+        #expect(await until { !c.isBusy })
+        #expect(mounter.mountCalls == 3)
+        #expect(mounter.passwords == ["good"])
+        #expect(seen.mountFailures.isEmpty)
+    }
+
+    @Test func oneFailedVolumeDoesNotStopTheRest() async {
+        let seen = Seen()
+        let mounter = ScriptedMounter(mount: [.failed(status: 1, message: "Damaged"), .mounted])
+        let c = EjectCoordinator(services: ScriptedServices(eject: []), mounter: mounter, ui: ui(seen))
+        let drive = makeUnmountedDrive(volumes: 2, unmounted: 2)
+        #expect(await c.startMount(drive.unmountedVolumes, of: drive)?.value == false)
+        #expect(mounter.mountCalls == 2)
+        #expect(seen.mountFailures == ["Damaged"])
+    }
+
+    @Test func rowOffersMountAndGreysTheName() {
+        let control = FakeControl()
+        let row = DriveRowView(drive: makeUnmountedDrive(encrypted: true))
+        row.onEject = { control.eject(row.drive) }
+        row.onMount = { control.mount(row.drive) }
+        row.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: DriveRowView.height)
+        row.layoutSubtreeIfNeeded()
+        #expect(!row.mountButton.isHidden)
+        #expect(row.mountButton.image?.accessibilityDescription == "Mount")
+        #expect(row.isDimmed)
+        #expect(row.title.textColor == .tertiaryLabelColor)
+        #expect(!row.mountArea.intersects(row.ejectArea), "two separate buttons")
+        row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
+        #expect(control.mountedDrives == ["disk4"])
+        #expect(control.ejected.isEmpty)
+        row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
+        #expect(control.ejected == ["disk4"])
+
+        // Busy: no mount button.
+        row.update(drive: makeUnmountedDrive(), activity: .mounting)
+        #expect(row.mountButton.isHidden)
+        row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
+        #expect(control.mountedDrives == ["disk4"])
+
+        // Mounted: the name in full colour, no mount button.
+        row.update(drive: makeDrive(), activity: nil)
+        #expect(row.mountButton.isHidden)
+        #expect(!row.isDimmed)
+        #expect(row.title.textColor != .tertiaryLabelColor)
+        row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
+        #expect(control.mountedDrives == ["disk4"])
+
+        // A network share is never offered a mount.
+        let share = DriveRowView(drive: makeDrive(kind: .network))
+        #expect(!share.canMount)
     }
 
     // MARK: Rows and the status menu
