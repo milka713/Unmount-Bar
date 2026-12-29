@@ -165,15 +165,17 @@ struct SystemTests {
         #expect(await ejector.eject(disk.drive, force: true) == .ejected || !disk.isAttached)
     }
 
-    @Test func notEjectableDriveIsOnlyUnmounted() async throws {
+    /// Most external SSDs and hard disks say their medium isn't ejectable;
+    /// the device is ejected all the same, as Finder does.
+    @Test func fixedMediumIsStillEjected() async throws {
         let disk = try TestDisk()
         defer { disk.detach() }
         let d = disk.drive
-        let unmountOnly = Drive(id: d.id, model: nil, kind: .diskImage, isEjectable: false, volumes: d.volumes)
-        let ejector = Ejector()
-        #expect(await ejector.eject(unmountOnly) == .ejected)
+        let fixed = Drive(id: d.id, model: nil, kind: .diskImage, isEjectable: false, volumes: d.volumes)
+        #expect(await Ejector().eject(fixed) == .ejected)
         #expect(!disk.isMounted)
-        #expect(disk.isAttached)
+        for _ in 0..<100 where disk.isAttached { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!disk.isAttached)
     }
 
     @Test func mountPointCheck() {

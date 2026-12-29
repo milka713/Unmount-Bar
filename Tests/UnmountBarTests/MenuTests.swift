@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite("Status menu", .serialized)
 struct StatusMenuTests {
-    static let instant = StatusMenu.Timing(ejectedHold: .zero, fold: .zero, unfold: .zero)
+    static let instant = StatusMenu.Timing(ejectedHold: .zero, ejectedGrace: .seconds(60), fold: .zero, unfold: .zero)
 
     func make(_ drives: [Drive] = [], control: FakeControl = FakeControl(), login: FakeLogin = FakeLogin(),
               scan: @escaping DriveMenu.Scan = { _ in [] },
@@ -235,6 +235,30 @@ struct StatusMenuTests {
         #expect(status.rows["disk4"] != nil)
         #expect(await until { status.rows["disk4"]?.row.frame.height == DriveRowView.height })
         #expect(status.rows["disk4"]?.row.alphaValue == 1)
+    }
+
+    /// Some devices stay after an eject: past the moment, the drive shows
+    /// again as it is, unmounted or mounted again from Disk Utility.
+    @Test func driveThatStaysAfterEjectComesBack() async {
+        let drive = makeDrive()
+        let source = FakeSource()
+        source.drives = [drive]
+        let status = StatusMenu(monitor: source, coordinator: FakeControl(), loginItem: FakeLogin(), scan: { _ in [] },
+                                timing: .init(ejectedHold: .zero, ejectedGrace: .milliseconds(150), fold: .zero, unfold: .zero),
+                                confirmEjectAll: { _ in true })
+        defer { status.remove() }
+        status.finished(drive, .ejected)
+        source.drives = [makeUnmountedDrive()]
+        status.refresh()
+        #expect(status.rows.isEmpty, "the monitor may lag for a moment")
+        #expect(status.ejectAll.isEnabled == false)
+        #expect(await until { status.rows["disk4"] != nil }, "then it shows, by itself")
+        #expect(status.rows["disk4"]?.row.isDimmed == true)
+        #expect(status.ejectAll.isEnabled)
+        // Mounted again: it is listed as mounted.
+        source.drives = [drive]
+        status.refresh()
+        #expect(status.rows["disk4"]?.row.isDimmed == false)
     }
 
     @Test func unpluggedRowFolds() async {

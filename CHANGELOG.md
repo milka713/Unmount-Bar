@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2-alpha (unreleased)
+
+- Eject now ejects every local disk, as Finder and `diskutil eject` do. Before, disks whose medium macOS reports as not ejectable (most external SSDs and hard disks) were only unmounted: they stayed in Disk Utility, and could be mounted from there.
+- A disk still there a few seconds after an eject shows in the list again, as it is. Before, it stayed hidden until it was unplugged, even when mounted again from Disk Utility.
+- Fixed a rare hang waiting for a system tool (`diskutil`, `osascript`) to finish.
+
 ## 0.2.1-alpha
 
 - The menu no longer closes after Unmount or Mount in a disk's submenu: its rows are updated in place instead of being replaced while clicked.

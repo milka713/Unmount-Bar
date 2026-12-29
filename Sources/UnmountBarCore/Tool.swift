@@ -14,19 +14,33 @@ public enum Tool {
         p.standardError = output
         let stdin = input.map { _ in Pipe() }
         p.standardInput = stdin ?? FileHandle.nullDevice
+        // Done when it has exited and all it printed is read. The exit is
+        // told by the termination handler: `waitUntilExit` off the main
+        // thread can miss it and wait forever.
+        let done = DispatchGroup()
+        done.enter()
+        done.enter()
+        p.terminationHandler = { _ in done.leave() }
         do { try p.run() } catch { return (-1, "\(error)") }
-        // Read to the end while it runs (a full pipe would stop it), then
-        // collect its status; off the main thread, which never waits.
         return await withCheckedContinuation { (continuation: CheckedContinuation<(status: Int32, output: String), Never>) in
+            let printed = Printed()
+            // Read to the end while it runs: a full pipe would stop it.
             DispatchQueue.global(qos: .userInitiated).async {
                 if let stdin, let input {
                     stdin.fileHandleForWriting.write(input)
                     try? stdin.fileHandleForWriting.close()
                 }
-                let data = output.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                continuation.resume(returning: (p.terminationStatus, String(decoding: data, as: UTF8.self)))
+                printed.data = output.fileHandleForReading.readDataToEndOfFile()
+                done.leave()
+            }
+            done.notify(queue: .global(qos: .userInitiated)) {
+                continuation.resume(returning: (p.terminationStatus, String(decoding: printed.data, as: UTF8.self)))
             }
         }
+    }
+
+    /// What the tool printed, handed from the reading queue to the end.
+    private final class Printed: @unchecked Sendable {
+        var data = Data()
     }
 }

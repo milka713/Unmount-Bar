@@ -56,9 +56,15 @@ public final class Ejector {
             let result = force ? await forceUnmount(url) : await unmount(url)
             if result != .ejected { return result }
         }
-        guard action == .eject, drive.kind != .network, drive.isEjectable,
+        // Every local disk is ejected, as Finder and `diskutil eject` do:
+        // most external SSDs and hard disks say their medium isn't
+        // ejectable (it can't leave the drive), yet the device can.
+        guard action == .eject, drive.kind != .network,
               let physical = DADiskCreateFromBSDName(kCFAllocatorDefault, session, drive.id) else { return .ejected }
-        return await eject(physical)
+        let result = await eject(physical)
+        // A device that has no eject at all stays connected, unmounted.
+        if case .failed(let status, _) = result, status == DAReturn(kDAReturnUnsupported) { return .ejected }
+        return result
     }
 
     private func unmount(_ url: URL) async -> EjectResult {

@@ -18,6 +18,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// How long the eject's end shows, and how the rows move.
     struct Timing {
         var ejectedHold: Duration = .milliseconds(900)
+        /// How long the monitor may still list an ejected drive. Past that,
+        /// a drive still there stays (a device that can't leave), and shows.
+        var ejectedGrace: Duration = .seconds(4)
         var fold: Duration = .milliseconds(220)
         var unfold: Duration = .milliseconds(180)
     }
@@ -36,9 +39,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private(set) var rows: [String: RowItem<DriveRowView>] = [:]
     /// Rows on their way out: the check mark showing, or folding.
     private(set) var departing: Set<String> = []
-    /// Ejected drives the volume monitor may still list for a moment: not
-    /// shown again.
-    private var ejected: Set<String> = []
+    /// Ejected drives the volume monitor may still list for a moment, and
+    /// when: not shown again until the moment has passed.
+    private var ejected: [String: ContinuousClock.Instant] = [:]
+
+    /// Ejected a moment ago: the monitor's listing is out of date.
+    private func isHidden(_ id: String) -> Bool {
+        guard let at = ejected[id] else { return false }
+        if at.duration(to: .now) < timing.ejectedGrace { return true }
+        ejected[id] = nil
+        return false
+    }
     private(set) var isOpen = false
 
     private let header = NSMenuItem.sectionHeader(title: "")
@@ -119,7 +130,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Every drive, after the user agrees, one after another.
     func ejectEverything() {
-        let drives = monitor.drives.filter { !departing.contains($0.id) && !ejected.contains($0.id) }
+        let drives = monitor.drives.filter { !departing.contains($0.id) && !isHidden($0.id) }
         guard !drives.isEmpty else { return }
         close()
         guard confirmEjectAll(drives) else { return }
@@ -146,7 +157,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func finished(_ drive: Drive, _ outcome: FlowOutcome, action: DriveAction = .eject) {
         // An unmounted drive stays, its row showing it.
         guard action == .eject else { return }
-        if outcome == .ejected { ejected.insert(drive.id) }
+        if outcome == .ejected {
+            ejected[drive.id] = .now
+            // Still there after the moment: it shows again, as it is.
+            Task { [weak self, grace = timing.ejectedGrace] in
+                try? await Task.sleep(for: grace)
+                self?.refresh()
+            }
+        }
         guard let row = rows[drive.id] else { return }
         if outcome == .ejected, !isOpen {
             removeRow(drive.id)
@@ -176,15 +194,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         updateIcon()
         let drives = monitor.drives
         let ids = Set(drives.map(\.id))
-        ejected.formIntersection(ids)
+        ejected = ejected.filter { ids.contains($0.key) }
 
         for drive in drives where !departing.contains(drive.id) {
-            if rows[drive.id] != nil, ejected.contains(drive.id), !animated {
+            let hidden = isHidden(drive.id)
+            if rows[drive.id] != nil, hidden, !animated {
                 removeRow(drive.id)
             } else if let row = rows[drive.id] {
                 row.row.update(drive: drive, activity: coordinator.activity(drive.id))
                 driveMenus[drive.id]?.update(drive: drive, activity: coordinator.activity(drive.id))
-            } else if !ejected.contains(drive.id) {
+            } else if !hidden {
                 add(drive, animated: animated)
             }
         }
@@ -200,7 +219,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 Task { await fold(id) }
             }
         }
-        ejectAll.isEnabled = drives.contains { !departing.contains($0.id) && !ejected.contains($0.id) }
+        ejectAll.isEnabled = drives.contains { !departing.contains($0.id) && !isHidden($0.id) }
         placeholder.isHidden = !rows.isEmpty
         login.row.isOn = loginItem.isEnabled
     }
