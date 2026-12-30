@@ -172,9 +172,9 @@ func unusedPIDs(_ count: Int) -> [pid_t] {
 }
 
 /// A drive whose volumes are connected but not mounted (`unmounted` of them).
-func makeUnmountedDrive(id: String = "disk4", name: String = "Photos", volumes: Int = 1, unmounted: Int = 1,
-                        encrypted: Bool = false) -> Drive {
-    let base = makeDrive(id: id, name: name, volumes: volumes)
+func makeUnmountedDrive(id: String = "disk4", name: String = "Photos", kind: DriveKind = .usb, volumes: Int = 1,
+                        unmounted: Int = 1, encrypted: Bool = false) -> Drive {
+    let base = makeDrive(id: id, name: name, kind: kind, volumes: volumes)
     return Drive(id: id, model: base.model, kind: base.kind, isEjectable: true, volumes: base.volumes.enumerated().map { i, v in
         let off = i >= volumes - unmounted
         return VolumeInfo(bsdName: v.bsdName, name: v.name, mountPath: off ? nil : v.mountPath, format: v.format,

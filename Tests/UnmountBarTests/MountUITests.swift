@@ -272,11 +272,11 @@ struct MountUITests {
         let row = DriveRowView(drive: makeUnmountedDrive(encrypted: true))
         row.onEject = { control.eject(row.drive) }
         row.onMount = { control.mount(row.drive) }
-        row.onUnmount = { control.unmount(row.drive) }
         row.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: DriveRowView.height)
         row.layoutSubtreeIfNeeded()
         #expect(!row.mountButton.isHidden)
         #expect(row.mountButton.image?.accessibilityDescription == "Mount")
+        #expect(row.ejectButton.toolTip == "Eject — stops the disk so it can be unplugged")
         #expect(row.isDimmed)
         #expect(row.title.textColor == .tertiaryLabelColor)
         #expect(!row.mountArea.intersects(row.ejectArea), "two separate buttons")
@@ -295,22 +295,22 @@ struct MountUITests {
         row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
         #expect(control.mountedDrives == ["disk4"])
 
-        // Mounted: the name in full colour, the same place now unmounts.
+        // Mounted: the name in full colour, one button: eject. Unmounting
+        // without ejecting is in the submenu.
         row.update(drive: makeDrive(), activity: nil)
-        #expect(!row.mountButton.isHidden)
-        #expect(row.mountButton.image?.accessibilityDescription == "Unmount")
+        #expect(row.mountButton.isHidden)
         #expect(row.lockBadge.isHidden)
         #expect(!row.isDimmed)
         #expect(row.title.textColor != .tertiaryLabelColor)
         row.click(at: NSPoint(x: row.mountArea.midX, y: 20))
         #expect(control.mountedDrives == ["disk4"])
-        #expect(control.unmounted == ["disk4"])
+        #expect(control.unmounted.isEmpty)
 
         // A network share is never offered either.
         let share = DriveRowView(drive: makeDrive(kind: .network))
         #expect(!share.canMount)
-        #expect(!share.canUnmount)
         #expect(share.mountButton.isHidden)
+        #expect(share.ejectButton.toolTip == "Disconnect")
     }
 
     @Test func clickOnTheDriveOpensItInFinder() {
@@ -319,7 +319,6 @@ struct MountUITests {
         let row = DriveRowView(drive: makeDrive())
         row.onOpen = { opened.append($0) }
         row.onEject = { Issue.record("not the eject button") }
-        row.onUnmount = { Issue.record("not the unmount button") }
         row.optionHeld = { option }
         row.frame = NSRect(x: 0, y: 0, width: MenuRowView.width, height: DriveRowView.height)
         row.layoutSubtreeIfNeeded()
@@ -363,8 +362,11 @@ struct MountUITests {
         #expect(row.subtitle.stringValue == "Mounting…")
         row.update(drive: makeUnmountedDrive(), activity: nil)
         #expect(row.state == .idle)
-        #expect(row.subtitle.stringValue.hasSuffix("Not mounted"))
+        #expect(row.subtitle.stringValue == "Eject before unplugging")
         #expect(row.icon.alphaValue < 1)
+        // A disk image has no device to unplug: its details, as they are.
+        let image = DriveRowView(drive: makeUnmountedDrive(kind: .diskImage))
+        #expect(image.subtitle.stringValue.hasSuffix("Disk Image · Not mounted"))
         row.update(drive: makeDrive(), activity: nil)
         #expect(row.icon.alphaValue == 1)
     }

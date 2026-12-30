@@ -138,7 +138,7 @@ struct StatusMenuTests {
         status.refresh()
         let row = status.rows["disk4"]?.row
         #expect(row?.state == .idle, "no “Ejected” for an unmount")
-        #expect(row?.subtitle.stringValue.hasSuffix("Not mounted") == true)
+        #expect(row?.subtitle.stringValue == "Eject before unplugging")
         status.menu.close()
     }
 
@@ -262,8 +262,18 @@ struct StatusMenuTests {
         #expect(row.state == .idle)
         #expect(row.isStopped)
         #expect(row.isDimmed)
-        #expect(row.subtitle.stringValue == "Ejected — you can unplug it")
+        #expect(row.subtitle.stringValue == "Stopped — safe to unplug")
         #expect(row.canMount, "it can be mounted again")
+        #expect(row.mountButton.toolTip == "Mount (wakes the disk up)")
+        // The eject button's place: a green check that only says so.
+        #expect(!row.canEject)
+        #expect(row.ejectButton.image?.accessibilityDescription == "Stopped — safe to unplug")
+        #expect(row.ejectButton.contentTintColor == .systemGreen)
+        row.layoutSubtreeIfNeeded()
+        row.click(at: NSPoint(x: row.ejectArea.midX, y: 20))
+        #expect(control.ejected.isEmpty, "no eject from the check mark")
+        #expect(row.accessibilityPerformPress(), "VoiceOver's press mounts it")
+        #expect(control.mountedDrives == ["disk4"])
         #expect(status.ejectAll.isEnabled == false, "nothing left to eject")
         status.refresh()
         #expect(row.isStopped, "stays stopped")
@@ -275,7 +285,9 @@ struct StatusMenuTests {
         status.refresh()
         #expect(status.stopped.isEmpty)
         #expect(!row.isStopped)
-        #expect(row.subtitle.stringValue.hasSuffix("Not mounted"))
+        #expect(row.subtitle.stringValue == "Eject before unplugging")
+        #expect(row.canEject, "it can be stopped again")
+        #expect(row.ejectButton.image?.accessibilityDescription == "Eject")
         #expect(row.isDimmed)
         // Ejected again: stopped again.
         status.finished(drive, .ejected)
@@ -286,7 +298,8 @@ struct StatusMenuTests {
         #expect(status.stopped.isEmpty)
         #expect(!row.isStopped)
         #expect(!row.isDimmed)
-        #expect(row.subtitle.stringValue != "Ejected — you can unplug it")
+        #expect(row.subtitle.stringValue == "WD Elements · USB · 1 TB free of 2 TB")
+        #expect(row.mountButton.isHidden, "mounted: one button, eject")
         #expect(status.ejectAll.isEnabled)
     }
 

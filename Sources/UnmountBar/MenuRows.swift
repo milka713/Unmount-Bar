@@ -117,6 +117,16 @@ class MenuRowView: NSView {
 /// A drive in the menu: its icon, name and space, an eject button at the
 /// end as in Finder's sidebar, and an arrow to its submenu. Ejecting shows
 /// in place: a spinner, then a check mark, and the row folds away.
+///
+/// The row always answers the user's question, "can I unplug it now?":
+/// - mounted: its space, and the eject button;
+/// - not mounted, the device running: "eject before unplugging", with the
+///   eject button and a mount button;
+/// - stopped (ejected, the device stayed): "safe to unplug", a green check
+///   where the eject button was, and a mount button, which wakes it.
+/// Unmounting without ejecting is in the submenu, not the row: it is
+/// rarely what the user wants, and two eject-like buttons side by side
+/// were the confusing part.
 @MainActor
 final class DriveRowView: MenuRowView {
     enum State: Equatable {
@@ -134,8 +144,6 @@ final class DriveRowView: MenuRowView {
     var onEject: (@MainActor () -> Void)?
     /// Mounts the drive's volumes that are not mounted.
     var onMount: (@MainActor () -> Void)?
-    /// Unmounts its volumes, leaving it connected.
-    var onUnmount: (@MainActor () -> Void)?
     /// A click on the rest of the row: opens the drive in Finder, or with
     /// Option held (true) shows its Get Info window.
     var onOpen: (@MainActor (_ info: Bool) -> Void)?
@@ -145,8 +153,9 @@ final class DriveRowView: MenuRowView {
     let icon = NSImageView()
     let title = MenuRowView.label(.menuFont(ofSize: 0))
     let subtitle = MenuRowView.label(.menuFont(ofSize: NSFont.smallSystemFontSize))
+    /// The eject button; for a stopped drive, a green check in its place.
     let ejectButton = NSImageView()
-    /// Before the eject button: unmount, or mount once some volume isn't.
+    /// Before the eject button: mount, once some volume isn't mounted.
     let mountButton = NSImageView()
     /// After the name: the drive has an encrypted volume.
     let lockBadge = NSImageView()
@@ -161,7 +170,6 @@ final class DriveRowView: MenuRowView {
         icon.translatesAutoresizingMaskIntoConstraints = false
         ejectButton.translatesAutoresizingMaskIntoConstraints = false
         ejectButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        ejectButton.toolTip = String(localized: "Eject", bundle: .app)
         mountButton.translatesAutoresizingMaskIntoConstraints = false
         lockBadge.translatesAutoresizingMaskIntoConstraints = false
         lockBadge.image = Symbols.lock
@@ -254,10 +262,11 @@ final class DriveRowView: MenuRowView {
         title.stringValue = drive.displayName
         switch state {
         case .idle:
-            subtitle.stringValue = isStopped ? String(localized: "Ejected — you can unplug it", bundle: .app)
-                                             : Presentation.details(drive)
+            subtitle.stringValue = isStopped ? String(localized: "Stopped — safe to unplug", bundle: .app)
+                : mustEjectFirst ? String(localized: "Eject before unplugging", bundle: .app)
+                : Presentation.details(drive)
             ejectButton.isHidden = false
-            ejectButton.image = Symbols.eject
+            ejectButton.image = isStopped ? Symbols.stopped : Symbols.eject
             spinner.stopAnimation(nil)
         case .ejecting:
             subtitle.stringValue = activity.text
@@ -269,15 +278,24 @@ final class DriveRowView: MenuRowView {
             ejectButton.isHidden = false
             spinner.stopAnimation(nil)
         }
-        mountButton.isHidden = !(canMount || canUnmount)
-        mountButton.image = canMount ? Symbols.mount : Symbols.unmount
-        mountButton.toolTip = canMount ? String(localized: "Mount", bundle: .app)
-                                       : String(localized: "Unmount (keep connected)", bundle: .app)
+        ejectButton.toolTip = isStopped && state == .idle ? String(localized: "Stopped — safe to unplug", bundle: .app)
+            : drive.kind == .network ? String(localized: "Disconnect", bundle: .app)
+            : String(localized: "Eject — stops the disk so it can be unplugged", bundle: .app)
+        mountButton.isHidden = !canMount
+        mountButton.image = Symbols.mount
+        mountButton.toolTip = isStopped ? String(localized: "Mount (wakes the disk up)", bundle: .app)
+                                        : String(localized: "Mount", bundle: .app)
         lockBadge.isHidden = !drive.volumes.contains(where: \.isEncrypted)
         icon.image = Presentation.driveImage(drive, busy: state == .ejecting)
         // Not mounted: shown dimmer, as Finder shows an unavailable item.
         icon.alphaValue = isDimmed ? 0.45 : 1
         highlightChanged()
+    }
+
+    /// Nothing mounted, yet the device runs: unplugging it now would cut it
+    /// off while running. Not said of a disk image, which has no device.
+    var mustEjectFirst: Bool {
+        !isStopped && !drive.isMounted && !drive.volumes.isEmpty && drive.kind != .network && drive.kind != .diskImage
     }
 
     /// Not mounted: the name greyed out, as Finder greys what isn't there.
@@ -287,14 +305,11 @@ final class DriveRowView: MenuRowView {
         title.textColor = isDimmed && !isHighlighted ? .tertiaryLabelColor : textColor
         subtitle.textColor = secondaryTextColor
         chevron.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
-        ejectButton.contentTintColor = state == .ejected ? .systemGreen
+        ejectButton.contentTintColor = state == .ejected || (state == .idle && isStopped) ? .systemGreen
             : isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
         mountButton.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .secondaryLabelColor
         lockBadge.contentTintColor = isHighlighted ? .selectedMenuItemTextColor : .tertiaryLabelColor
     }
-
-    /// Mounted, a local disk, nothing else going on.
-    var canUnmount: Bool { state == .idle && drive.kind != .network && drive.isMounted }
 
     /// Some volume is not mounted and nothing else is going on.
     var canMount: Bool { state == .idle && drive.kind != .network && !drive.unmountedVolumes.isEmpty }
@@ -311,20 +326,24 @@ final class DriveRowView: MenuRowView {
         return NSRect(x: center - Self.buttonSpacing / 2, y: 0, width: Self.buttonSpacing / 2 + 18, height: bounds.height)
     }
 
-    /// VoiceOver's press ejects, as the button would.
+    /// The eject button is there to press: not for a stopped drive.
+    var canEject: Bool { state == .idle && !isStopped }
+
+    /// VoiceOver's press does the row's main action: eject, or for a
+    /// stopped drive mount.
     override func accessibilityPerformPress() -> Bool {
-        guard state == .idle, let onEject else { return false }
-        onEject()
-        return true
+        if canEject, let onEject { onEject(); return true }
+        if canMount, let onMount { onMount(); return true }
+        return false
     }
 
     override func click(at point: NSPoint) {
         guard state == .idle else { return }
         layoutSubtreeIfNeeded()
-        if !ejectButton.isHidden, ejectArea.contains(point) { onEject?() }
-        else if !mountButton.isHidden, mountArea.contains(point) {
-            if canMount { onMount?() } else if canUnmount { onUnmount?() }
-        }
+        if ejectArea.contains(point) {
+            // A stopped drive's check mark only says so.
+            if canEject { onEject?() }
+        } else if canMount, mountArea.contains(point) { onMount?() }
         // Not mounted: nothing to open, and the submenu stays.
         else if !drive.mountPaths.isEmpty { onOpen?(optionHeld()) }
     }
@@ -681,6 +700,8 @@ enum Symbols {
         image.accessibilityDescription = String(localized: "Mount", bundle: .app)
         return image
     }
+    /// Not a button: says the drive is stopped and can be unplugged.
+    static var stopped: NSImage { symbol("checkmark.circle.fill", String(localized: "Stopped — safe to unplug", bundle: .app)) }
     /// Not a button: says the volume is encrypted.
     static var lock: NSImage { symbol("lock.fill", String(localized: "Encrypted", bundle: .app)) }
 }

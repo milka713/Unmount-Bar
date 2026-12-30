@@ -256,10 +256,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             guard let self, let view else { return }
             self.coordinator.mount(view.drive)
         }
-        view.onUnmount = { [weak self, weak view] in
-            guard let self, let view else { return }
-            self.coordinator.unmount(view.drive)
-        }
         view.onOpen = { [weak self, weak view] info in
             guard let self, let view else { return }
             // Finder comes forward: the menu closes for it.

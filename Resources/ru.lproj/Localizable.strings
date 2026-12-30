@@ -134,3 +134,8 @@
 "Couldn’t check for updates" = "Не удалось проверить обновления";
 "%@ is available" = "Доступна %@";
 "Update…" = "Обновить…";
+"Stopped — safe to unplug" = "Остановлен — можно отключать";
+"Eject before unplugging" = "Извлеките перед отключением";
+"Eject — stops the disk so it can be unplugged" = "Извлечь — диск остановится, и его можно будет отключить";
+"Mount (wakes the disk up)" = "Смонтировать (диск снова заработает)";
+"Disconnect" = "Отключить";
