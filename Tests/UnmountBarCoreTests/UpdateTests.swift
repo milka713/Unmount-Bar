@@ -74,7 +74,7 @@ struct UpdateTests {
 struct UpdateInstallerTests {
     static let bundleID = "io.github.milka713.UnmountBar.tests"
     /// The fixtures are signed ad hoc: only their identifier can be required.
-    static let requirement = "identifier \"\(bundleID)\""
+    static let requirement = UpdateInstaller.requirement(team: nil, bundleIdentifier: bundleID)
 
     final class Fixture {
         let root: URL
@@ -180,6 +180,7 @@ struct UpdateInstallerTests {
     @Test func requirementNamesTeamAndIdentifier() {
         #expect(UpdateInstaller.requirement(team: "T1", bundleIdentifier: "a.b")
                 == #"anchor apple generic and identifier "a.b" and certificate leaf[subject.OU] = "T1""#)
+        #expect(UpdateInstaller.requirement(team: nil, bundleIdentifier: "a.b") == #"identifier "a.b""#)
         #expect(UpdateInstaller.runningTeamIdentifier() == nil, "the test runner is not signed by a team")
     }
 

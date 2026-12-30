@@ -120,18 +120,17 @@ final class Updater {
         self.defaults = defaults
     }
 
-    /// The update source and version this app was built with. Only a
-    /// build signed with a Developer ID updates itself: the new version
-    /// must come from the same team, which an ad hoc build cannot check.
+    /// The update source and version this app was built with. The new
+    /// version must be signed as `UpdateInstaller.requirement` says.
     static func live(gate: any UpdateGate, bundle: Bundle = .main) -> Updater {
         let id = bundle.bundleIdentifier ?? "io.github.milka713.UnmountBar"
         let team = UpdateInstaller.runningTeamIdentifier()
-        return Updater(repository: team == nil ? nil : bundle.object(forInfoDictionaryKey: "WLUpdateRepository") as? String,
+        return Updater(repository: bundle.object(forInfoDictionaryKey: "WLUpdateRepository") as? String,
                        currentVersion: bundle.object(forInfoDictionaryKey: "WLVersion") as? String
                            ?? bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
                        gate: gate,
                        steps: UpdateInstaller(bundleIdentifier: id,
-                                              requirement: UpdateInstaller.requirement(team: team ?? "", bundleIdentifier: id)))
+                                              requirement: UpdateInstaller.requirement(team: team, bundleIdentifier: id)))
     }
 
     /// For tests and previews: the updater shown in a given state.

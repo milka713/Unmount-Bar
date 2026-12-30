@@ -123,14 +123,18 @@ public struct UpdateInstaller: Sendable {
         self.requirement = requirement
     }
 
-    /// Signed by this Developer ID team, with this bundle identifier, as
-    /// every release is.
-    public static func requirement(team: String, bundleIdentifier: String) -> String {
-        "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    /// What the new version's signature must meet. A build signed with a
+    /// Developer ID takes only a release of the same team. A build signed
+    /// ad hoc (no team) has nothing to pin, so it asks only for a valid
+    /// signature with this bundle identifier; once it updates to a signed
+    /// release, that release pins its team.
+    public static func requirement(team: String?, bundleIdentifier: String) -> String {
+        guard let team else { return "identifier \"\(bundleIdentifier)\"" }
+        return "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(team)\""
     }
 
     /// The Developer ID team that signed the running app; nil for a build
-    /// signed ad hoc or not at all, which cannot check an update's origin.
+    /// signed ad hoc or not at all.
     public static func runningTeamIdentifier() -> String? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
