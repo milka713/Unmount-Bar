@@ -120,13 +120,18 @@ final class Updater {
         self.defaults = defaults
     }
 
-    /// The update source and version this app was built with.
+    /// The update source and version this app was built with. Only a
+    /// build signed with a Developer ID updates itself: the new version
+    /// must come from the same team, which an ad hoc build cannot check.
     static func live(gate: any UpdateGate, bundle: Bundle = .main) -> Updater {
-        Updater(repository: bundle.object(forInfoDictionaryKey: "WLUpdateRepository") as? String,
-                currentVersion: bundle.object(forInfoDictionaryKey: "WLVersion") as? String
-                    ?? bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-                gate: gate,
-                steps: UpdateInstaller(bundleIdentifier: bundle.bundleIdentifier ?? "io.github.milka713.UnmountBar"))
+        let id = bundle.bundleIdentifier ?? "io.github.milka713.UnmountBar"
+        let team = UpdateInstaller.runningTeamIdentifier()
+        return Updater(repository: team == nil ? nil : bundle.object(forInfoDictionaryKey: "WLUpdateRepository") as? String,
+                       currentVersion: bundle.object(forInfoDictionaryKey: "WLVersion") as? String
+                           ?? bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
+                       gate: gate,
+                       steps: UpdateInstaller(bundleIdentifier: id,
+                                              requirement: UpdateInstaller.requirement(team: team ?? "", bundleIdentifier: id)))
     }
 
     /// For tests and previews: the updater shown in a given state.
@@ -345,14 +350,26 @@ final class Updater {
         }
     }
 
-    /// Waits for this process to end, then opens the new version.
+    /// Waits for this process to end, then opens the new version. If that
+    /// helper can't start, the new version is opened first and this one
+    /// quits after it; if neither works, this one keeps running rather
+    /// than leave the user with no app at all.
     static func relaunch(_ app: URL) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"",
                        "sh", String(ProcessInfo.processInfo.processIdentifier), app.path]
-        try? p.run()
-        NSApp.terminate(nil)
+        do {
+            try p.run()
+            NSApp.terminate(nil)
+        } catch {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: app, configuration: configuration) { opened, _ in
+                guard opened != nil else { return }
+                Task { @MainActor in NSApp.terminate(nil) }
+            }
+        }
     }
 }
 

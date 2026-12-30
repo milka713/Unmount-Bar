@@ -101,7 +101,8 @@ public enum DriveCatalog {
     /// The external drives: volumes that are not on an internal disk,
     /// grouped by the physical disk they live on. Disk images and network
     /// shares count as external. Volumes of a connected disk that are not
-    /// mounted are listed too, so they can be mounted again.
+    /// mounted are listed too, so they can be mounted again. Safe off the
+    /// main thread, with a session that is not scheduled on a queue.
     public static func snapshot(session: DASession) -> [Drive] {
         var drives: [String: Drive] = [:]
         var order: [String] = []
@@ -291,6 +292,15 @@ public enum PhysicalDisk {
         guard media != 0 else { return nil }
         defer { IOObjectRelease(media) }
         return (property(media, "RoleValue") as? NSNumber)?.intValue ?? 0
+    }
+
+    /// An encrypted APFS volume that is locked: the system marks it so in
+    /// the I/O Registry. False for every other volume.
+    public static func isLocked(_ disk: DADisk) -> Bool {
+        let media = DADiskCopyIOMedia(disk)
+        guard media != 0 else { return false }
+        defer { IOObjectRelease(media) }
+        return property(media, "Locked") as? Bool == true
     }
 
     private static func property(_ entry: io_registry_entry_t, _ key: String) -> Any? {

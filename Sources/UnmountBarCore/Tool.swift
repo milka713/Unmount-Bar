@@ -27,8 +27,12 @@ public enum Tool {
             // Read to the end while it runs: a full pipe would stop it.
             DispatchQueue.global(qos: .userInitiated).async {
                 if let stdin, let input {
-                    stdin.fileHandleForWriting.write(input)
-                    try? stdin.fileHandleForWriting.close()
+                    // A tool that exits without reading its input must not
+                    // take the app down: no SIGPIPE, and the error is ignored.
+                    let writer = stdin.fileHandleForWriting
+                    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    try? writer.write(contentsOf: input)
+                    try? writer.close()
                 }
                 printed.data = output.fileHandleForReading.readDataToEndOfFile()
                 done.leave()

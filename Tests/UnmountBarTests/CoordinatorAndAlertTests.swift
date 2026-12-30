@@ -98,7 +98,7 @@ struct CoordinatorTests {
         let seen = Seen()
         let c = EjectCoordinator(services: ScriptedServices(eject: [.ejected, .failed(status: 1, message: "x")]), mounter: ScriptedMounter(), ui: ui(seen))
         var started: [String] = []
-        c.onChange = { started.append(c.ejecting.sorted().joined(separator: ",")) }
+        c.onChange = { started.append(c.activities.keys.sorted().joined(separator: ",")) }
         let outcomes = await c.startAll([makeDrive(id: "disk4"), makeDrive(id: "disk6")]).value
         #expect(outcomes == [.ejected, .failed(message: "x")])
         #expect(started == ["disk4", "", "disk6", ""], "never two at once")

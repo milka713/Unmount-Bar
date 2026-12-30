@@ -5,7 +5,9 @@ import Foundation
 /// Keeps the list of external drives current. It is driven by events alone:
 /// DiskArbitration says when a disk appears, goes, or is mounted or
 /// unmounted, and NSWorkspace when a volume is renamed. Nothing polls, and
-/// nothing reads from the disks.
+/// nothing reads from the disks. The list is read off the main thread: a
+/// network share whose server has gone can keep a read waiting for a long
+/// time, and the menu must not wait with it.
 @MainActor
 public final class VolumeMonitor {
     public private(set) var drives: [Drive] = []
@@ -14,10 +16,18 @@ public final class VolumeMonitor {
 
     public let session: DASession
     private var pending: Task<Void, Never>?
+    /// The read under way, if any, and whether an event came during it.
+    private var reading: Task<Void, Never>?
+    private var readAgain = false
     private var observers: [NSObjectProtocol] = []
 
-    public init() {
+    /// Reads the drives, off the main thread; a test gives its own.
+    public typealias Read = @Sendable () -> [Drive]
+    private let read: Read
+
+    public init(read: @escaping Read = { DriveCatalog.snapshot(session: DASessionCreate(kCFAllocatorDefault)!) }) {
         session = DASessionCreate(kCFAllocatorDefault)!
+        self.read = read
     }
 
     public func start() {
@@ -64,10 +74,30 @@ public final class VolumeMonitor {
         }
     }
 
-    public func refresh() {
-        let now = DriveCatalog.snapshot(session: session)
-        guard now != drives else { return }
-        drives = now
-        onChange?()
+    /// Reads the drives again. One read at a time: events during it bring
+    /// one more read after it. The task ends when `drives` is current.
+    @discardableResult
+    public func refresh() -> Task<Void, Never> {
+        if let reading {
+            readAgain = true
+            return reading
+        }
+        let read = read
+        let task = Task { [weak self] in
+            var again = true
+            while again {
+                self?.readAgain = false
+                let now = await Task.detached(priority: .userInitiated) { read() }.value
+                guard let self else { return }
+                if now != drives {
+                    drives = now
+                    onChange?()
+                }
+                again = readAgain
+            }
+            self?.reading = nil
+        }
+        reading = task
+        return task
     }
 }

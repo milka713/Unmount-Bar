@@ -229,8 +229,41 @@ struct SystemTests {
         disk.detach()
         #expect(await eventually { !monitor.drives.contains { $0.displayName == disk.name } })
         let before = changes
-        monitor.refresh() // nothing changed: no call
+        await monitor.refresh().value // nothing changed: no call
         #expect(changes == before)
+    }
+
+    /// A read that hangs (a network share whose server is gone) never
+    /// holds up the main thread, and events during a read bring exactly
+    /// one more read after it.
+    @Test func slowReadNeverBlocksTheMainThread() async {
+        final class Reads: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            let gate = DispatchSemaphore(value: 0)
+        }
+        let reads = Reads()
+        let drive = Drive(id: "disk9", model: nil, kind: .usb, isEjectable: true, volumes: [])
+        let monitor = VolumeMonitor(read: {
+            reads.lock.withLock { reads.count += 1 }
+            reads.gate.wait()
+            return [drive]
+        })
+        let first = monitor.refresh()
+        let clock = ContinuousClock()
+        let started = clock.now
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(started.duration(to: clock.now) < .seconds(1), "the main actor runs on while the read waits")
+        #expect(monitor.drives.isEmpty)
+        // Events while it reads: folded into one more read.
+        #expect(monitor.refresh() == first)
+        #expect(monitor.refresh() == first)
+        reads.gate.signal()
+        try? await Task.sleep(for: .milliseconds(100))
+        reads.gate.signal()
+        await first.value
+        #expect(reads.lock.withLock { reads.count } == 2)
+        #expect(monitor.drives == [drive])
     }
 
     // MARK: Terminator

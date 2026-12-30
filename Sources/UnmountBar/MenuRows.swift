@@ -213,18 +213,30 @@ final class DriveRowView: MenuRowView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func update(drive: Drive, ejecting: Bool) {
-        update(drive: drive, activity: ejecting ? .ejecting : nil)
-    }
+    /// Ejected, yet the device stayed connected (many hard disk cases do):
+    /// stopped, safe to unplug, and shown greyed out until it is mounted.
+    private(set) var isStopped = false
 
     /// The drive as it is now, and what is being done to it.
-    func update(drive: Drive, activity: DriveActivity?) {
+    func update(drive: Drive, activity: DriveActivity?, stopped: Bool = false) {
         guard state != .ejected else { return }
         let newState: State = activity == nil ? .idle : .ejecting
-        guard drive != self.drive || newState != state || (activity != nil && activity != self.activity) else { return }
+        guard drive != self.drive || newState != state || stopped != isStopped
+              || (activity != nil && activity != self.activity) else { return }
         self.drive = drive
         if let activity { self.activity = activity }
         state = newState
+        isStopped = stopped
+        show()
+    }
+
+    /// After the check mark: the device is still there. The row stays, as
+    /// the drive is now.
+    func settle(drive: Drive, stopped: Bool) {
+        state = .idle
+        self.drive = drive
+        isStopped = stopped
+        ejectButton.image = Symbols.eject
         show()
     }
 
@@ -242,7 +254,8 @@ final class DriveRowView: MenuRowView {
         title.stringValue = drive.displayName
         switch state {
         case .idle:
-            subtitle.stringValue = Presentation.details(drive)
+            subtitle.stringValue = isStopped ? String(localized: "Ejected — you can unplug it", bundle: .app)
+                                             : Presentation.details(drive)
             ejectButton.isHidden = false
             ejectButton.image = Symbols.eject
             spinner.stopAnimation(nil)

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// A published version of the app: its disk image and the image's checksum.
 public struct AppRelease: Sendable, Equatable {
@@ -113,9 +114,32 @@ public struct UpdateInstaller: Sendable {
     public var appName = "Unmount Bar.app"
     /// The bundle identifier the new version must have.
     public var bundleIdentifier: String
+    /// The code signing requirement the new version must meet. A valid
+    /// signature alone is not enough: anyone can sign an app ad hoc.
+    public var requirement: String
 
-    public init(bundleIdentifier: String) {
+    public init(bundleIdentifier: String, requirement: String) {
         self.bundleIdentifier = bundleIdentifier
+        self.requirement = requirement
+    }
+
+    /// Signed by this Developer ID team, with this bundle identifier, as
+    /// every release is.
+    public static func requirement(team: String, bundleIdentifier: String) -> String {
+        "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    /// The Developer ID team that signed the running app; nil for a build
+    /// signed ad hoc or not at all, which cannot check an update's origin.
+    public static func runningTeamIdentifier() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let values = info as? [String: Any] else { return nil }
+        return values[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     /// A folder for the download on the same volume as the app, so putting
@@ -148,7 +172,7 @@ public struct UpdateInstaller: Sendable {
     }
 
     /// The new app, copied out of the disk image into `folder`, checked to
-    /// be this app and properly signed.
+    /// be this app, signed by the same developer.
     public func unpack(_ image: URL, into folder: URL) async throws -> URL {
         let mount = folder.appendingPathComponent("mount")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
@@ -165,7 +189,7 @@ public struct UpdateInstaller: Sendable {
         if copyError != nil { throw UpdateError.notThisApp }
         guard Bundle(url: app)?.bundleIdentifier == bundleIdentifier else { throw UpdateError.notThisApp }
         do {
-            try await Self.run("/usr/bin/codesign", ["--verify", "--strict", app.path])
+            try await Self.run("/usr/bin/codesign", ["--verify", "--strict", "-R=" + requirement, app.path])
         } catch {
             throw UpdateError.notSigned
         }

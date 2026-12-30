@@ -216,6 +216,13 @@ struct StatusMenuTests {
         status.finished(drive, .ejected)
         #expect(row.state == .ejected)
         #expect(row.subtitle.stringValue == "Ejected — you can unplug it")
+        // The monitor still lists it for a moment: the check mark stays.
+        status.refresh()
+        #expect(row.state == .ejected)
+        #expect(status.ejectAll.isEnabled == false)
+        // The device leaves: the row folds away.
+        source.drives = []
+        status.refresh()
         #expect(status.departing == ["disk4"])
         #expect(await until { status.rows.isEmpty })
         #expect(!status.placeholder.isHidden)
@@ -224,12 +231,7 @@ struct StatusMenuTests {
         #expect(submenu?.trackingCancels == 0)
         #expect(status.isOpen)
 
-        // The monitor still lists it for a moment: no row comes back.
-        status.refresh()
-        #expect(status.rows.isEmpty)
-        // Gone, then plugged in again: a new row.
-        source.drives = []
-        status.refresh()
+        // Plugged in again: a new row.
         source.drives = [drive]
         status.refresh()
         #expect(status.rows["disk4"] != nil)
@@ -237,28 +239,72 @@ struct StatusMenuTests {
         #expect(status.rows["disk4"]?.row.alphaValue == 1)
     }
 
-    /// Some devices stay after an eject: past the moment, the drive shows
-    /// again as it is, unmounted or mounted again from Disk Utility.
-    @Test func driveThatStaysAfterEjectComesBack() async {
+    /// Many hard disk cases stay connected after an eject: the row stays,
+    /// greyed out and marked safe to unplug, until mounted again or gone.
+    @Test func driveThatStaysAfterEjectStaysInTheList() async {
         let drive = makeDrive()
         let source = FakeSource()
         source.drives = [drive]
-        let status = StatusMenu(monitor: source, coordinator: FakeControl(), loginItem: FakeLogin(), scan: { _ in [] },
+        let control = FakeControl()
+        let status = StatusMenu(monitor: source, coordinator: control, loginItem: FakeLogin(), scan: { _ in [] },
                                 timing: .init(ejectedHold: .zero, ejectedGrace: .milliseconds(150), fold: .zero, unfold: .zero),
                                 confirmEjectAll: { _ in true })
         defer { status.remove() }
+        status.menu.open()
+        defer { status.menu.close() }
+        let row = try! #require(status.rows["disk4"]).row
         status.finished(drive, .ejected)
         source.drives = [makeUnmountedDrive()]
         status.refresh()
-        #expect(status.rows.isEmpty, "the monitor may lag for a moment")
-        #expect(status.ejectAll.isEnabled == false)
-        #expect(await until { status.rows["disk4"] != nil }, "then it shows, by itself")
-        #expect(status.rows["disk4"]?.row.isDimmed == true)
-        #expect(status.ejectAll.isEnabled)
-        // Mounted again: it is listed as mounted.
+        #expect(row.state == .ejected, "the check mark while the device may be leaving")
+        #expect(await until { status.stopped == ["disk4"] }, "still there: stopped")
+        #expect(status.rows["disk4"]?.row === row, "never gone from the list")
+        #expect(row.state == .idle)
+        #expect(row.isStopped)
+        #expect(row.isDimmed)
+        #expect(row.subtitle.stringValue == "Ejected — you can unplug it")
+        #expect(row.canMount, "it can be mounted again")
+        #expect(status.ejectAll.isEnabled == false, "nothing left to eject")
+        status.refresh()
+        #expect(row.isStopped, "stays stopped")
+        // A mount tried and cancelled (its password asked, not given):
+        // the device spun up, so it is no longer shown as stopped.
+        control.activities["disk4"] = .mounting
+        status.refresh()
+        control.activities["disk4"] = nil
+        status.refresh()
+        #expect(status.stopped.isEmpty)
+        #expect(!row.isStopped)
+        #expect(row.subtitle.stringValue.hasSuffix("Not mounted"))
+        #expect(row.isDimmed)
+        // Ejected again: stopped again.
+        status.finished(drive, .ejected)
+        #expect(await until { status.stopped == ["disk4"] })
+        // Mounted again (from the row or Disk Utility): as any mounted drive.
         source.drives = [drive]
         status.refresh()
-        #expect(status.rows["disk4"]?.row.isDimmed == false)
+        #expect(status.stopped.isEmpty)
+        #expect(!row.isStopped)
+        #expect(!row.isDimmed)
+        #expect(row.subtitle.stringValue != "Ejected — you can unplug it")
+        #expect(status.ejectAll.isEnabled)
+    }
+
+    @Test func driveUnpluggedWhileEjectingShowsTheCheckMark() async {
+        let drive = makeDrive()
+        let control = FakeControl()
+        let (status, source) = make([drive], control: control)
+        defer { status.remove() }
+        status.menu.open()
+        defer { status.menu.close() }
+        control.activities["disk4"] = .ejecting
+        source.drives = []
+        status.refresh()
+        #expect(status.departing == ["disk4"])
+        control.activities["disk4"] = nil
+        status.finished(drive, .ejected)
+        #expect(status.rows["disk4"]?.row.state == .ejected)
+        #expect(await until { status.rows.isEmpty })
     }
 
     @Test func unpluggedRowFolds() async {
@@ -322,13 +368,13 @@ struct StatusMenuTests {
         let drive = makeDrive()
         let (status, source) = make([drive])
         defer { status.remove() }
-        // Ejected while closed: gone when it next opens, whatever the monitor says.
+        // Ejected while closed, and gone: no row when it next opens.
         status.finished(drive, .ejected)
+        source.drives = []
+        status.refresh()
         status.menu.open()
         #expect(status.rows.isEmpty)
         status.menu.close()
-        source.drives = []
-        status.refresh()
         source.drives = [drive]
         status.refresh()
         #expect(status.rows["disk4"]?.row.frame.height == DriveRowView.height)
@@ -385,12 +431,12 @@ struct MenuRowTests {
         #expect(row.accessibilityLabel() == "Photos")
         #expect(row.accessibilityRole() == .menuItem)
         #expect(row.isAccessibilityElement())
-        row.update(drive: row.drive, ejecting: true)
+        row.update(drive: row.drive, activity: .ejecting)
         #expect(row.spinner.isHidden == false)
         row.showEjected()
         #expect(row.subtitle.stringValue == "Disconnected")
         #expect(row.ejectButton.contentTintColor == .systemGreen)
-        row.update(drive: row.drive, ejecting: false)
+        row.update(drive: row.drive, activity: nil)
         #expect(row.state == .ejected, "the end is final")
         row.showEjected()
         #expect(row.state == .ejected)

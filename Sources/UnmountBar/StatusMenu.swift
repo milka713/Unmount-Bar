@@ -18,8 +18,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// How long the eject's end shows, and how the rows move.
     struct Timing {
         var ejectedHold: Duration = .milliseconds(900)
-        /// How long the monitor may still list an ejected drive. Past that,
-        /// a drive still there stays (a device that can't leave), and shows.
+        /// How long an ejected device may take to leave. Past that, one
+        /// still there stayed (many hard disk cases do): its row stays.
         var ejectedGrace: Duration = .seconds(4)
         var fold: Duration = .milliseconds(220)
         var unfold: Duration = .milliseconds(180)
@@ -39,17 +39,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private(set) var rows: [String: RowItem<DriveRowView>] = [:]
     /// Rows on their way out: the check mark showing, or folding.
     private(set) var departing: Set<String> = []
-    /// Ejected drives the volume monitor may still list for a moment, and
-    /// when: not shown again until the moment has passed.
+    /// Drives just ejected, and when: their rows show the check mark while
+    /// the device may still be leaving, whatever the monitor lists.
     private var ejected: [String: ContinuousClock.Instant] = [:]
-
-    /// Ejected a moment ago: the monitor's listing is out of date.
-    private func isHidden(_ id: String) -> Bool {
-        guard let at = ejected[id] else { return false }
-        if at.duration(to: .now) < timing.ejectedGrace { return true }
-        ejected[id] = nil
-        return false
-    }
+    /// Ejected drives whose device stayed: shown stopped, greyed out, until
+    /// mounted again or unplugged.
+    private(set) var stopped: Set<String> = []
     private(set) var isOpen = false
 
     private let header = NSMenuItem.sectionHeader(title: "")
@@ -130,7 +125,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Every drive, after the user agrees, one after another.
     func ejectEverything() {
-        let drives = monitor.drives.filter { !departing.contains($0.id) && !isHidden($0.id) }
+        let drives = monitor.drives.filter { !departing.contains($0.id) && ejected[$0.id] == nil && !stopped.contains($0.id) }
         guard !drives.isEmpty else { return }
         close()
         guard confirmEjectAll(drives) else { return }
@@ -157,30 +152,40 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func finished(_ drive: Drive, _ outcome: FlowOutcome, action: DriveAction = .eject) {
         // An unmounted drive stays, its row showing it.
         guard action == .eject else { return }
-        if outcome == .ejected {
-            ejected[drive.id] = .now
-            // Still there after the moment: it shows again, as it is.
-            Task { [weak self, grace = timing.ejectedGrace] in
-                try? await Task.sleep(for: grace)
-                self?.refresh()
-            }
-        }
         guard let row = rows[drive.id] else { return }
-        if outcome == .ejected, !isOpen {
-            removeRow(drive.id)
-            return
-        }
-        if outcome == .ejected, isOpen {
-            departing.insert(drive.id)
+        if outcome == .ejected, departing.contains(drive.id) {
+            // Unplugged while it was ejecting: the check mark, then away.
+            guard isOpen else { removeRow(drive.id); return }
             row.row.showEjected()
             Task {
                 try? await Task.sleep(for: timing.ejectedHold)
                 await fold(drive.id)
             }
+        } else if outcome == .ejected {
+            // The check mark, until the device leaves (the row folds) or
+            // the moment passes and it is still there (the row stays).
+            ejected[drive.id] = .now
+            row.row.showEjected()
+            Task { [weak self, grace = timing.ejectedGrace] in
+                try? await Task.sleep(for: grace)
+                self?.settle(drive.id)
+            }
+            sync(animated: isOpen)
         } else if departing.contains(drive.id) {
             // Unplugged while it was ejecting, or menu closed: no check mark.
             Task { await fold(drive.id) }
         }
+    }
+
+    /// The moment after an eject has passed: a device still there stayed.
+    private func settle(_ id: String) {
+        guard ejected.removeValue(forKey: id) != nil else { return }
+        guard let drive = monitor.drives.first(where: { $0.id == id }), let row = rows[id],
+              !departing.contains(id) else { return }
+        if !drive.isMounted { stopped.insert(id) }
+        row.row.settle(drive: drive, stopped: stopped.contains(id))
+        driveMenus[id]?.update(drive: drive, activity: coordinator.activity(id))
+        sync(animated: isOpen)
     }
 
     private func updateIcon() {
@@ -194,21 +199,33 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         updateIcon()
         let drives = monitor.drives
         let ids = Set(drives.map(\.id))
-        ejected = ejected.filter { ids.contains($0.key) }
+        stopped.formIntersection(ids)
 
         for drive in drives where !departing.contains(drive.id) {
-            let hidden = isHidden(drive.id)
-            if rows[drive.id] != nil, hidden, !animated {
-                removeRow(drive.id)
+            // Mounted again, or being mounted (which spins the device up
+            // even if it is then cancelled): no longer stopped.
+            if drive.isMounted || coordinator.activity(drive.id) == .mounting { stopped.remove(drive.id) }
+            if ejected[drive.id] != nil {
+                // The check mark stays; the listing may be out of date.
+                continue
             } else if let row = rows[drive.id] {
-                row.row.update(drive: drive, activity: coordinator.activity(drive.id))
+                row.row.update(drive: drive, activity: coordinator.activity(drive.id), stopped: stopped.contains(drive.id))
                 driveMenus[drive.id]?.update(drive: drive, activity: coordinator.activity(drive.id))
-            } else if !hidden {
+            } else {
                 add(drive, animated: animated)
             }
         }
         for id in rows.keys where !ids.contains(id) && !departing.contains(id) {
-            if !animated {
+            if let at = ejected.removeValue(forKey: id) {
+                // The device left: the check mark a little longer, then away.
+                guard animated else { removeRow(id); continue }
+                departing.insert(id)
+                let rest = timing.ejectedHold - at.duration(to: .now)
+                Task {
+                    if rest > .zero { try? await Task.sleep(for: rest) }
+                    await fold(id)
+                }
+            } else if !animated {
                 removeRow(id)
             } else if coordinator.isEjecting(id) {
                 // Gone before the eject reported: the check mark comes with
@@ -219,14 +236,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 Task { await fold(id) }
             }
         }
-        ejectAll.isEnabled = drives.contains { !departing.contains($0.id) && !isHidden($0.id) }
+        ejectAll.isEnabled = drives.contains { !departing.contains($0.id) && ejected[$0.id] == nil && !stopped.contains($0.id) }
         placeholder.isHidden = !rows.isEmpty
         login.row.isOn = loginItem.isEnabled
     }
 
     private func add(_ drive: Drive, animated: Bool) {
         let view = DriveRowView(drive: drive)
-        view.update(drive: drive, activity: coordinator.activity(drive.id))
+        view.update(drive: drive, activity: coordinator.activity(drive.id), stopped: stopped.contains(drive.id))
         let row = RowItem(view, title: drive.displayName)
         let sub = DriveMenu(drive: drive, coordinator: coordinator, scan: scan)
         driveMenus[drive.id] = sub

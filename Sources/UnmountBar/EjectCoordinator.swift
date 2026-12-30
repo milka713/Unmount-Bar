@@ -47,7 +47,6 @@ final class EjectCoordinator: EjectControl {
 
     /// What is being done to each drive, by id.
     private(set) var activities: [String: DriveActivity] = [:]
-    var ejecting: Set<String> { Set(activities.keys) }
     var onChange: (@MainActor () -> Void)?
     /// An eject or unmount ended; told before `onChange`.
     var onFinished: (@MainActor (Drive, DriveAction, FlowOutcome) -> Void)?

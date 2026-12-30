@@ -33,15 +33,26 @@ public final class Mounter {
               let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsd) else {
             return .failed(status: -1, message: nil)
         }
+        // Locked (macOS locks an encrypted volume whenever it is
+        // unmounted): only its password opens it. Any other failure is
+        // told as it is, never taken for a missing password.
+        if PhysicalDisk.isLocked(disk) { return .needsPassword }
+        // Mounted already (from Disk Utility, or a moment before the list
+        // caught up): what was asked for is done.
+        if Self.isMounted(disk) { return .mounted }
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<MountResult, Never>) in
             let box = Unmanaged.passRetained(MountBox(continuation)).toOpaque()
             DADiskMount(disk, nil, DADiskMountOptions(kDADiskMountOptionDefault), { _, dissenter, context in
                 Unmanaged<MountBox>.fromOpaque(context!).takeRetainedValue().resume(Mounter.result(of: dissenter))
             }, box)
         }
-        // An encrypted volume that would not mount is locked.
-        if case .failed = result, volume.isEncrypted { return .needsPassword }
+        // Refused because another mount of it got there first: mounted.
+        if case .failed = result, Self.isMounted(disk) { return .mounted }
         return result
+    }
+
+    nonisolated static func isMounted(_ disk: DADisk) -> Bool {
+        (DADiskCopyDescription(disk) as? [String: Any])?[kDADiskDescriptionVolumePathKey as String] != nil
     }
 
     /// Unlocks an encrypted APFS volume without mounting it. There is no

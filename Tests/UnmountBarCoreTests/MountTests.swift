@@ -39,6 +39,7 @@ struct MountTests {
         #expect(volume.totalBytes ?? 0 > 0)
 
         #expect(await Mounter().mount(volume) == .mounted)
+        #expect(await Mounter().mount(volume) == .mounted, "mounted already: done, no error")
         // At once: no moment where the drive drops out of the list.
         #expect(listed(disk)?.volumes.first { $0.bsdName == disk.volume }?.isMounted == true)
     }
@@ -62,7 +63,12 @@ struct MountTests {
             return
         }
         #expect(!message.isEmpty)
+        let session = DASessionCreate(kCFAllocatorDefault)!
+        let bsd = try #require(volume.bsdName)
+        let da = try #require(DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsd))
+        #expect(PhysicalDisk.isLocked(da))
         #expect(await mounter.unlock(volume, password: "wl-test-pass") == .unlocked)
+        #expect(!PhysicalDisk.isLocked(da), "unlocked, not yet mounted")
         #expect(await mounter.mount(volume) == .mounted)
         #expect(listed(disk)?.volumes.first?.isMounted == true)
     }

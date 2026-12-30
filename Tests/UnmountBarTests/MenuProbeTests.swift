@@ -101,6 +101,7 @@ struct RealDiskProbeTests {
         let id = ProcessInfo.processInfo.environment["WL_MENU_PROBE_DISK"]!
         let monitor = VolumeMonitor()
         monitor.start()
+        await monitor.refresh().value
         var log: [String] = []
         let coordinator = EjectCoordinator(services: SystemEjectServices(ejector: Ejector()), mounter: Mounter(),
                                            ui: EjectCoordinator.UI(ask: { _ in log.append("ASKED"); return .cancel },

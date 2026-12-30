@@ -73,6 +73,8 @@ struct UpdateTests {
 @Suite("Update installer", .serialized, .timeLimit(.minutes(2)))
 struct UpdateInstallerTests {
     static let bundleID = "io.github.milka713.UnmountBar.tests"
+    /// The fixtures are signed ad hoc: only their identifier can be required.
+    static let requirement = "identifier \"\(bundleID)\""
 
     final class Fixture {
         let root: URL
@@ -127,7 +129,7 @@ struct UpdateInstallerTests {
         try UpdateInstaller.checkReplaceable(target)
         let work = try UpdateInstaller.workFolder(next: target)
         defer { try? FileManager.default.removeItem(at: work) }
-        let installer = UpdateInstaller(bundleIdentifier: Self.bundleID)
+        let installer = UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement)
         let image = try await installer.download(f.release, into: work) { _ in }
         #expect(FileManager.default.fileExists(atPath: image.path))
         let app = try await installer.unpack(image, into: work)
@@ -142,7 +144,7 @@ struct UpdateInstallerTests {
         let work = f.root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         await #expect(throws: UpdateError.damaged) {
-            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID).download(f.release, into: work) { _ in }
+            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement).download(f.release, into: work) { _ in }
         }
     }
 
@@ -151,7 +153,7 @@ struct UpdateInstallerTests {
         let work = f.root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         await #expect(throws: UpdateError.notThisApp) {
-            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID).unpack(f.image, into: work)
+            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement).unpack(f.image, into: work)
         }
     }
 
@@ -160,15 +162,32 @@ struct UpdateInstallerTests {
         let work = f.root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         await #expect(throws: UpdateError.notSigned) {
-            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID).unpack(f.image, into: work)
+            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement).unpack(f.image, into: work)
         }
+    }
+
+    /// A valid signature from anyone else (here ad hoc) is refused: the
+    /// release must be signed by the app's own team.
+    @Test func anotherSignerIsRefused() async throws {
+        let f = try Fixture()
+        let work = f.root.appendingPathComponent("work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let installer = UpdateInstaller(bundleIdentifier: Self.bundleID,
+                                        requirement: UpdateInstaller.requirement(team: "ABCDE12345", bundleIdentifier: Self.bundleID))
+        await #expect(throws: UpdateError.notSigned) { _ = try await installer.unpack(f.image, into: work) }
+    }
+
+    @Test func requirementNamesTeamAndIdentifier() {
+        #expect(UpdateInstaller.requirement(team: "T1", bundleIdentifier: "a.b")
+                == #"anchor apple generic and identifier "a.b" and certificate leaf[subject.OU] = "T1""#)
+        #expect(UpdateInstaller.runningTeamIdentifier() == nil, "the test runner is not signed by a team")
     }
 
     @Test func imageWithoutTheAppIsRefused() async throws {
         let f = try Fixture()
         let work = f.root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        var installer = UpdateInstaller(bundleIdentifier: Self.bundleID)
+        var installer = UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement)
         installer.appName = "Missing.app"
         await #expect(throws: UpdateError.notThisApp) { _ = try await installer.unpack(f.image, into: work) }
     }
@@ -180,7 +199,7 @@ struct UpdateInstallerTests {
         var release = f.release
         release.image = f.root.appendingPathComponent("nothing.dmg")
         await #expect(throws: (any Error).self) {
-            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID).download(release, into: work) { _ in }
+            _ = try await UpdateInstaller(bundleIdentifier: Self.bundleID, requirement: Self.requirement).download(release, into: work) { _ in }
         }
     }
 
